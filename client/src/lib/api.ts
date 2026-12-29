@@ -1,10 +1,33 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const TOKEN_KEY = "hdl_token";
+
+function getStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setStoredToken(token?: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {}
+}
 
 async function fetchAPI(endpoint: string, options: RequestInit = {}) {
+  const token = getStoredToken();
   const res = await fetch(`${API_URL}${endpoint}`, {
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
     ...options,
@@ -19,28 +42,36 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
 }
 
 export const api = {
-  login: (username: string, password: string) =>
-    fetchAPI("/api/auth/login", {
+  login: async (username: string, password: string) => {
+    const data = await fetchAPI("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password }),
-    }),
+    });
+    if (data?.token) setStoredToken(data.token);
+    return data;
+  },
 
-  register: (data: {
+  register: async (data: {
     nombre: string;
     email: string;
     password: string;
     telefono?: string;
     direccion?: string;
-  }) =>
-    fetchAPI("/api/auth/register", {
+  }) => {
+    const res = await fetchAPI("/api/auth/register", {
       method: "POST",
       body: JSON.stringify(data),
-    }),
+    });
+    if (res?.token) setStoredToken(res.token);
+    return res;
+  },
 
   getMe: () => fetchAPI("/api/auth/me"),
 
-  logout: () =>
-    fetchAPI("/api/auth/logout", { method: "POST" }),
+  logout: async () => {
+    setStoredToken(null);
+    return fetchAPI("/api/auth/logout", { method: "POST" });
+  },
 
   getCalidades: () => fetchAPI("/api/calidades"),
 
@@ -64,6 +95,19 @@ export const api = {
 
   createLimpieza: (data: any) =>
     fetchAPI("/api/limpiezas", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  reclasificarLimpieza: (data: {
+    compra_id: number;
+    destino: "cuarta" | "merma";
+    cantidad_jabas?: number;
+    huevos_cantidad?: number;
+    fecha?: string;
+    observaciones?: string;
+  }) =>
+    fetchAPI("/api/limpiezas/reclasificar", {
       method: "POST",
       body: JSON.stringify(data),
     }),
@@ -135,4 +179,38 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ estado }),
     }),
+
+  // Motor Prescriptivo Anti-Merma & Tesis
+  getDiagnosticoPrescriptivo: () => fetchAPI("/api/prescriptivo/diagnostico"),
+
+  aplicarOfertaPrescriptiva: (data: {
+    calidad_id: number;
+    descuento_pct: number;
+    duracion_horas?: number;
+    motivo?: string;
+    compra_id?: number;
+    jabas_en_riesgo?: number;
+    capital_en_riesgo?: number;
+    capital_recuperado_estimado?: number;
+  }) =>
+    fetchAPI("/api/prescriptivo/aplicar-oferta", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  notificarPrescriptivoTelegram: () =>
+    fetchAPI("/api/prescriptivo/notificar", {
+      method: "POST",
+    }),
+
+  getComparativaTesis: (params?: string) =>
+    fetchAPI(`/api/prescriptivo/tesis${params ? `?${params}` : ""}`),
+
+  // Trazabilidad física Code-128 & Poka-Yoke FEFO
+  scanBarcode: (codigo: string, operacion: string = "CONSULTA") =>
+    fetchAPI(
+      `/api/trazabilidad/scan/${encodeURIComponent(codigo)}?operacion=${encodeURIComponent(operacion)}`
+    ),
+
+  getTrazabilidadMetricas: () => fetchAPI("/api/trazabilidad/metricas"),
 };

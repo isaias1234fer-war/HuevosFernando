@@ -10,7 +10,8 @@ export async function getResumen(desde?: string, hasta?: string) {
   const where = Object.keys(dateFilter).length ? { fecha: dateFilter } : {};
 
   const compras = await prisma.compra.findMany({ where, include: { calidad: true, limpiezas: true } });
-  const ventas = await prisma.venta.findMany({ where, include: { calidad: true } });
+  const ventas = await prisma.venta.findMany({ where, include: { calidad: true, compra: true } });
+  const limpiezasPeriodo = await prisma.limpieza.findMany({ where });
 
   const inversionTotal = compras.reduce((sum, c) => sum + Number(c.costo_total), 0);
   const fleteTotal = compras.reduce((sum, c) => sum + (Number(c.flete_por_jaba) * Number(c.cantidad_jabas)), 0);
@@ -71,6 +72,62 @@ export async function getResumen(desde?: string, hasta?: string) {
 
   const vencimientos = await getResumenVencimientos();
 
+  // --- INDICADOR DE EFICIENCIA DE ROTACIÓN Y MERMA EVITADA (filtrado por rango De - A) ---
+  const msPorDia = 1000 * 60 * 60 * 24;
+  let jabasVendidasOportunas = 0; // Vendidas antes de cumplir 25 días desde postura
+  let jabasVendidasTardias = 0;   // Vendidas con >= 25 días desde postura
+
+  for (const v of ventas) {
+    const jabasV = Number(v.cantidad_jabas);
+    if (v.compra) {
+      const fechaPostura = v.compra.fecha_postura
+        ? new Date(v.compra.fecha_postura)
+        : new Date(v.compra.fecha);
+      const diasAlVender = (new Date(v.fecha).getTime() - fechaPostura.getTime()) / msPorDia;
+      if (diasAlVender < 25) {
+        jabasVendidasOportunas += jabasV;
+      } else {
+        jabasVendidasTardias += jabasV;
+      }
+    } else {
+      jabasVendidasOportunas += jabasV;
+    }
+  }
+
+  let jabasMerma = 0;
+  let jabasDegradadasCuarta = 0;
+  for (const l of limpiezasPeriodo) {
+    const equiv = Number(l.jabas_rotas_equivalente);
+    if (l.tipo === 'reclasificacion') {
+      jabasDegradadasCuarta += equiv;
+    } else {
+      jabasMerma += equiv;
+    }
+  }
+
+  // Incluir lotes vencidos cuyas compras pertenecen al rango filtrado
+  const compraIdsPeriodo = new Set(compras.map((c) => c.id));
+  const jabasVencidasPeriodo = (vencimientos.lotes || [])
+    .filter((l: any) => l.estado === 'vencido' && compraIdsPeriodo.has(l.compra_id))
+    .reduce((sum: number, l: any) => sum + Number(l.jabas_restantes), 0);
+
+  const jabasPerdidasDegradadas = jabasMerma + jabasDegradadasCuarta + jabasVencidasPeriodo;
+  const totalJabasEvaluadas =
+    jabasVendidasOportunas + jabasVendidasTardias + jabasPerdidasDegradadas;
+
+  const porcentajeOportunas =
+    totalJabasEvaluadas > 0
+      ? Number(((jabasVendidasOportunas / totalJabasEvaluadas) * 100).toFixed(1))
+      : 0;
+  const porcentajePerdidasDegradadas =
+    totalJabasEvaluadas > 0
+      ? Number(((jabasPerdidasDegradadas / totalJabasEvaluadas) * 100).toFixed(1))
+      : 0;
+  const tasaMermaEvitada =
+    totalJabasEvaluadas > 0
+      ? Number((100 - porcentajePerdidasDegradadas).toFixed(1))
+      : 100;
+
   return {
     inversion_total: Number(inversionTotal.toFixed(2)),
     flete_total: Number(fleteTotal.toFixed(2)),
@@ -81,5 +138,17 @@ export async function getResumen(desde?: string, hasta?: string) {
     valor_merma: Number(valorMerma.toFixed(2)),
     ganancia_por_calidad: gananciaPorCalidad,
     vencimientos,
+    eficiencia_rotacion: {
+      jabas_vendidas_oportunas: Number(jabasVendidasOportunas.toFixed(2)),
+      jabas_vendidas_tardias: Number(jabasVendidasTardias.toFixed(2)),
+      jabas_merma: Number(jabasMerma.toFixed(2)),
+      jabas_degradadas_cuarta: Number(jabasDegradadasCuarta.toFixed(2)),
+      jabas_vencidas: Number(jabasVencidasPeriodo.toFixed(2)),
+      jabas_perdidas_degradadas: Number(jabasPerdidasDegradadas.toFixed(2)),
+      total_jabas_evaluadas: Number(totalJabasEvaluadas.toFixed(2)),
+      porcentaje_oportunas: porcentajeOportunas,
+      porcentaje_perdidas_degradadas: porcentajePerdidasDegradadas,
+      tasa_merma_evitada: tasaMermaEvitada,
+    },
   };
 }

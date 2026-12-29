@@ -22,6 +22,8 @@ const pageTitles: Record<string, { title: string; category: string }> = {
   "/compras": { title: "Registro de Compras", category: "Operaciones" },
   "/limpieza": { title: "Control de Limpieza y Merma", category: "Operaciones" },
   "/inventario": { title: "Control de Almacén y Lotes", category: "Inventario" },
+  "/trazabilidad": { title: "Trazabilidad & Stickers", category: "WMS / FEFO" },
+  "/inteligencia": { title: "IA & Tesis Anti-Merma", category: "Prescriptivo" },
   "/cuentas-cobrar": { title: "Cuentas por Cobrar", category: "Finanzas" },
   "/reportes": { title: "Reportes & Analítica", category: "Finanzas" },
 };

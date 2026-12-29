@@ -40,6 +40,14 @@ interface CatalogoItem {
   stock_jabas: number;
   stock_paquetes: number;
   stock_celdas: number;
+  promocion_activa?: boolean;
+  descuento_pct?: number;
+  motivo_promocion?: string | null;
+  precios_originales?: {
+    jaba: number;
+    paquete: number;
+    celda: number;
+  };
   precios: {
     jaba: number;
     paquete: number;
@@ -474,7 +482,7 @@ export default function TiendaPage() {
             </div>
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800/80 border border-slate-700">
               <Send className="w-3.5 h-3.5 text-blue-400" />
-              <span>Notificación Inmediata vía WhatsApp</span>
+              <span>Notificación Inmediata vía Telegram</span>
             </div>
           </div>
         </div>
@@ -522,8 +530,8 @@ export default function TiendaPage() {
                     {/* Gradient Overlay */}
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent" />
 
-                    {/* Tag Badge */}
-                    <div className="absolute top-4 left-4">
+                    {/* Tag Badge + Oferta Flash */}
+                    <div className="absolute top-4 left-4 flex flex-wrap items-center gap-2">
                       <span
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold tracking-wide uppercase shadow-lg ${
                           product.badgeColor === "emerald"
@@ -534,6 +542,12 @@ export default function TiendaPage() {
                         <Sparkles className="w-3 h-3" />
                         {product.tag}
                       </span>
+
+                      {product.promocion_activa && (
+                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black bg-rose-600 text-white shadow-lg animate-pulse">
+                          🔥 Oferta Frescura Rápida -{product.descuento_pct}%
+                        </span>
+                      )}
                     </div>
 
                     {/* Stock indicator badge */}
@@ -590,6 +604,14 @@ export default function TiendaPage() {
                           const isSelected = currentUnit === unit;
                           const label = unit === "celdas" ? "Celda (30 u.)" : unit === "paquetes" ? "Paquete (180 u.)" : "Jaba (360 u.)";
                           const price = getUnitPrice(product, unit);
+                          const originalPrice =
+                            product.promocion_activa && product.precios_originales
+                              ? unit === "celdas"
+                                ? product.precios_originales.celda
+                                : unit === "paquetes"
+                                ? product.precios_originales.paquete
+                                : product.precios_originales.jaba
+                              : null;
 
                           return (
                             <button
@@ -603,8 +625,13 @@ export default function TiendaPage() {
                               }`}
                             >
                               <div className="text-xs font-semibold">{label}</div>
-                              <div className="text-[11px] opacity-80 mt-0.5">
-                                S/. {price.toFixed(2)}
+                              <div className="text-[11px] opacity-90 mt-0.5 flex items-center justify-center gap-1">
+                                {originalPrice && (
+                                  <span className="line-through opacity-60 text-[10px]">
+                                    S/. {Number(originalPrice).toFixed(2)}
+                                  </span>
+                                )}
+                                <span>S/. {price.toFixed(2)}</span>
                               </div>
                             </button>
                           );
@@ -1017,9 +1044,9 @@ export default function TiendaPage() {
             </div>
 
             <div className="space-y-1.5">
-              <h3 className="text-2xl font-black text-white">¡Pedido Confirmado con Éxito!</h3>
-              <p className="text-xs text-emerald-400 font-semibold uppercase tracking-wider">
-                Orden #{successOrder.pedido?.id || "N/A"}
+              <h3 className="text-2xl font-black text-white">¡Pedido Registrado con Éxito!</h3>
+              <p className="text-xs text-slate-400">
+                Orden #{successOrder.pedido?.id || "N/A"} - Estado: <span className="text-amber-400 font-semibold">Pendiente de confirmación</span>
               </p>
             </div>
 
@@ -1064,20 +1091,35 @@ export default function TiendaPage() {
               </div>
             </div>
 
-            {/* WhatsApp Notification Button */}
+            {/* Telegram notification status */}
+            <div className="space-y-2">
+              {successOrder.telegramNotificado ? (
+                <p className="text-xs text-emerald-400 flex items-center justify-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Se ha enviado notificación automática al Administrador por Telegram.
+                </p>
+              ) : (
+                <p className="text-xs text-amber-400 flex items-center justify-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  Su pedido fue registrado. La notificación por Telegram está pendiente de confirmación.
+                </p>
+              )}
+            </div>
+
+            {/* WhatsApp link (optional, always available) */}
             {successOrder.notificacion?.whatsappUrl && (
               <div className="space-y-2">
-                <p className="text-xs text-slate-300">
-                  Se ha generado la notificación automática al Administrador. Puede abrir WhatsApp para confirmar directamente:
+                <p className="text-xs text-slate-400">
+                  Enlace generado para contactar al Administrador por WhatsApp:
                 </p>
                 <a
                   href={successOrder.notificacion.whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm shadow-lg shadow-emerald-900/40 transition-transform hover:scale-[1.02]"
+                  className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold text-xs shadow-lg transition-transform hover:scale-[1.02]"
                 >
                   <Send className="w-4 h-4" />
-                  <span>Enviar Alerta a WhatsApp del Administrador</span>
+                  <span>Abrir WhatsApp (enlace generado)</span>
                 </a>
               </div>
             )}

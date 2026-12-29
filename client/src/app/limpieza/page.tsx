@@ -12,6 +12,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { DialogModal } from "@/components/ui/dialog-modal";
 import { useToast } from "@/components/ui/toast-notification";
 import AppLayout from "@/app/layout-wrapper";
+import { BarcodeScannerBar } from "@/components/barcode-scanner-bar";
+import { BarcodeStickerModal, StickerLoteData } from "@/components/barcode-sticker-modal";
 import {
   Sparkles,
   Plus,
@@ -28,15 +30,25 @@ import {
 export default function LimpiezaPage() {
   const { success, error } = useToast();
   const [comprasLimpieza, setComprasLimpieza] = useState<any[]>([]);
+  const [lotesPrimera, setLotesPrimera] = useState<any[]>([]);
   const [limpiezas, setLimpiezas] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // Form & modal states
+  // Form & modal states (Merma)
   const [modalOpen, setModalOpen] = useState(false);
   const [compraId, setCompraId] = useState("");
   const [huevosRotos, setHuevosRotos] = useState("");
   const [observaciones, setObservaciones] = useState("");
   const [fechaLimpieza, setFechaLimpieza] = useState("");
+
+  // Form & modal states (Reclasificación)
+  const [reclasifOpen, setReclasifOpen] = useState(false);
+  const [reclasifCompraId, setReclasifCompraId] = useState("");
+  const [reclasifDestino, setReclasifDestino] = useState<"cuarta" | "merma">("cuarta");
+  const [reclasifJabas, setReclasifJabas] = useState("");
+  const [reclasifObs, setReclasifObs] = useState("");
+  const [reclasifFecha, setReclasifFecha] = useState("");
+  const [stickerLote, setStickerLote] = useState<StickerLoteData | null>(null);
 
   // Filters
   const [desde, setDesde] = useState("");
@@ -54,7 +66,15 @@ export default function LimpiezaPage() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const calidades = await api.getCalidades();
+      const [calidades, todosLotes] = await Promise.all([
+        api.getCalidades(),
+        api.getLotes().catch(() => []),
+      ]);
+      const primeraActivos = (todosLotes || []).filter(
+        (l: any) => l.tipo_calidad === "primera" && Number(l.jabas_restantes) > 0
+      );
+      setLotesPrimera(primeraActivos);
+
       const limpiezaCalidades = calidades.filter((c: any) => c.requiere_limpieza);
       const ids = limpiezaCalidades.map((c: any) => c.id);
 
@@ -100,6 +120,42 @@ export default function LimpiezaPage() {
       fetchData();
     } catch (err: any) {
       error(err.message || "Error al registrar la limpieza");
+    }
+  };
+
+  const handleReclasificar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await api.reclasificarLimpieza({
+        compra_id: parseInt(reclasifCompraId),
+        destino: reclasifDestino,
+        cantidad_jabas: Number(reclasifJabas),
+        fecha: reclasifFecha || undefined,
+        observaciones: reclasifObs || undefined,
+      });
+      setReclasifOpen(false);
+      setReclasifCompraId("");
+      setReclasifJabas("");
+      setReclasifObs("");
+      setReclasifFecha("");
+      success(
+        reclasifDestino === "cuarta"
+          ? "Lote reclasificado a Huevo Manchado (Cuarta Calidad) conservando fecha de postura"
+          : "Merma registrada en lote de Primera Calidad"
+      );
+      fetchData();
+      if (res?.compraDestino?.codigo_barras) {
+        setStickerLote({
+          compra_id: res.compraDestino.id,
+          codigo_barras: res.compraDestino.codigo_barras,
+          calidad_nombre: res.compraDestino.calidad?.nombre || "Cuarta calidad",
+          origen_galpon: res.compraDestino.origen_galpon,
+          fecha_postura: res.compraDestino.fecha_postura || res.compraDestino.fecha,
+          jabas_compradas: res.compraDestino.cantidad_jabas,
+        });
+      }
+    } catch (err: any) {
+      error(err.message || "Error al reclasificar lote");
     }
   };
 
@@ -152,14 +208,44 @@ export default function LimpiezaPage() {
             </p>
           </div>
 
-          <Button
-            onClick={() => setModalOpen(true)}
-            className="gap-2 bg-teal-600 hover:bg-teal-700 shadow-md shadow-teal-600/20"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Registrar Merma</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              onClick={() => setReclasifOpen(true)}
+              variant="outline"
+              className="gap-2 border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100"
+            >
+              <Package className="w-4 h-4" />
+              <span>Reclasificar 1ra Calidad</span>
+            </Button>
+            <Button
+              onClick={() => setModalOpen(true)}
+              className="gap-2 bg-teal-600 hover:bg-teal-700 shadow-md shadow-teal-600/20"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Registrar Merma</span>
+            </Button>
+          </div>
         </div>
+
+        {/* Escáner rápido para Limpieza / Reclasificación */}
+        <BarcodeScannerBar
+          operacion="LIMPIEZA"
+          placeholder="Escanear sticker del lote para registrar merma o reclasificar..."
+          onScanError={(msg) => error(msg)}
+          onScanResult={(res) => {
+            if (!res?.lote) return;
+            const isPrimera = (res.lote.calidad_nombre || "").toLowerCase().includes("primera");
+            if (isPrimera) {
+              setReclasifCompraId(String(res.lote.compra_id));
+              setReclasifOpen(true);
+              success(`Lote #${res.lote.compra_id} (Primera Calidad) cargado para reclasificación/merma`);
+            } else {
+              setCompraId(String(res.lote.compra_id));
+              setModalOpen(true);
+              success(`Lote #${res.lote.compra_id} (${res.lote.calidad_nombre}) seleccionado para merma`);
+            }
+          }}
+        />
 
         {/* Equivalencias Card */}
         <div className="grid grid-cols-3 gap-3 text-center">
@@ -458,6 +544,114 @@ export default function LimpiezaPage() {
             </div>
           </div>
         </DialogModal>
+
+        {/* Modal: Reclasificar Lote de Primera Calidad */}
+        <DialogModal
+          isOpen={reclasifOpen}
+          onClose={() => setReclasifOpen(false)}
+          title="Reclasificar Lote de Primera Calidad"
+          description="Mueve jabas a Cuarta Calidad (conservando fecha de postura) o regístralas como Merma"
+          maxWidth="lg"
+          onSubmit={handleReclasificar}
+          footer={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setReclasifOpen(false)}
+                className="w-full sm:w-auto min-h-[44px] h-11 text-sm font-semibold"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                className="w-full sm:w-auto min-h-[44px] h-11 text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white font-bold"
+              >
+                Ejecutar Reclasificación
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold uppercase text-slate-600">
+                Lote Activo de Primera Calidad
+              </Label>
+              <Select
+                value={reclasifCompraId}
+                onChange={(e) => setReclasifCompraId(e.target.value)}
+                options={lotesPrimera.map((l: any) => ({
+                  value: String(l.compra_id),
+                  label: `Lote #${l.compra_id} — Disp: ${Number(l.jabas_restantes).toFixed(2)} jabas · Postura: ${new Date(l.fecha_postura).toLocaleDateString()}`,
+                }))}
+                placeholder={
+                  lotesPrimera.length > 0
+                    ? "Seleccionar lote de Primera Calidad"
+                    : "No hay lotes activos de Primera Calidad"
+                }
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold uppercase text-slate-600">
+                Destino de Reclasificación
+              </Label>
+              <Select
+                value={reclasifDestino}
+                onChange={(e) => setReclasifDestino(e.target.value as "cuarta" | "merma")}
+                options={[
+                  { value: "cuarta", label: "Huevo Manchado (Cuarta Calidad)" },
+                  { value: "merma", label: "Merma (Rotura / Vencimiento)" },
+                ]}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold uppercase text-slate-600">
+                  Cantidad en Jabas
+                </Label>
+                <Input
+                  type="number"
+                  step={reclasifDestino === "cuarta" ? "1" : "0.01"}
+                  min={reclasifDestino === "cuarta" ? "1" : "0.01"}
+                  value={reclasifJabas}
+                  onChange={(e) => setReclasifJabas(e.target.value)}
+                  placeholder={reclasifDestino === "cuarta" ? "Ej. 2 (enteras)" : "Ej. 0.5"}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold uppercase text-slate-600">
+                  Fecha de Operación
+                </Label>
+                <Input
+                  type="date"
+                  value={reclasifFecha}
+                  onChange={(e) => setReclasifFecha(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold uppercase text-slate-600">
+                Observaciones
+              </Label>
+              <Input
+                value={reclasifObs}
+                onChange={(e) => setReclasifObs(e.target.value)}
+                placeholder="Motivo de reclasificación o merma..."
+              />
+            </div>
+          </div>
+        </DialogModal>
+
+        <BarcodeStickerModal
+          isOpen={Boolean(stickerLote)}
+          onClose={() => setStickerLote(null)}
+          lote={stickerLote}
+        />
       </div>
     </AppLayout>
   );

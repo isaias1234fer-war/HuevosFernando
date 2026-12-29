@@ -1,13 +1,12 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableHeader,
@@ -16,133 +15,98 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
-import { DialogModal } from "@/components/ui/dialog-modal";
 import { useToast } from "@/components/ui/toast-notification";
 import AppLayout from "@/app/layout-wrapper";
+import { BarcodeStickerModal, StickerLoteData } from "@/components/barcode-sticker-modal";
 import {
-  ShoppingCart,
-  Plus,
-  Trash2,
-  Filter,
-  Calendar,
-  Scale,
-  DollarSign,
   Package,
+  RefreshCw,
+  Egg,
+  Clock,
+  AlertTriangle,
+  CheckCircle2,
+  Ban,
+  ShoppingCart,
+  TrendingUp,
+  Layers,
+  QrCode,
+  Activity,
 } from "lucide-react";
 
-export default function ComprasPage() {
-  const { success, error } = useToast();
-  const [calidades, setCalidades] = useState<any[]>([]);
-  const [compras, setCompras] = useState<any[]>([]);
+export default function InventarioPage() {
+  const { error } = useToast();
+  const [inventario, setInventario] = useState<any[]>([]);
+  const [lotes, setLotes] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [filtroCalidad, setFiltroCalidad] = useState<string>("todas");
+  const [filtroEstado, setFiltroEstado] = useState<string>("todos");
+  const [stickerLote, setStickerLote] = useState<StickerLoteData | null>(null);
 
-  // Modal & form states
-  const [modalCompraOpen, setModalCompraOpen] = useState(false);
-  const [calidadId, setCalidadId] = useState("");
-  const [cantidadJabas, setCantidadJabas] = useState("");
-  const [pesoTotal, setPesoTotal] = useState("");
-  const [precioKg, setPrecioKg] = useState("");
-  const [fletePorJaba, setFletePorJaba] = useState("");
-  const [notas, setNotas] = useState("");
-  const [deletingId, setDeletingId] = useState<number | null>(null);
-
-  // Filters
-  const [desde, setDesde] = useState("");
-  const [hasta, setHasta] = useState("");
-  const [filtroCalidad, setFiltroCalidad] = useState("");
-
-  const fetchCalidades = useCallback(async () => {
-    try {
-      const data = await api.getCalidades();
-      setCalidades(data);
-    } catch {
-      error("Error al cargar calidades");
-    }
-  }, [error]);
-
-  const fetchCompras = useCallback(async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      if (desde) params.set("desde", desde);
-      if (hasta) params.set("hasta", hasta);
-      if (filtroCalidad) params.set("calidad_id", filtroCalidad);
-      const data = await api.getCompras(params.toString());
-      setCompras(data);
+      const [invData, lotesData] = await Promise.all([
+        api.getInventario(),
+        api.getLotes(),
+      ]);
+      setInventario(invData || []);
+      // Ordenar FEFO: menor dias_restantes_min primero
+      const ordenados = [...(lotesData || [])].sort(
+        (a: any, b: any) => (a.dias_restantes_min ?? 999) - (b.dias_restantes_min ?? 999)
+      );
+      setLotes(ordenados);
     } catch {
-      error("Error al obtener el historial de compras");
+      error("Error al cargar el inventario y los lotes");
     } finally {
       setLoading(false);
     }
-  }, [desde, hasta, filtroCalidad, error]);
+  }, [error]);
 
   useEffect(() => {
-    fetchCalidades();
-    fetchCompras();
-  }, [fetchCalidades, fetchCompras]);
+    fetchData();
+  }, [fetchData]);
 
-  const costoTotalCalculado = Number(pesoTotal) * Number(precioKg) || 0;
-  const fleteTotalCalculado = Number(fletePorJaba) * Number(cantidadJabas) || 0;
-  const costoPorJabaCalculado =
-    Number(cantidadJabas) > 0 ? costoTotalCalculado / Number(cantidadJabas) : 0;
+  const lotesFiltrados = lotes.filter((l) => {
+    if (filtroCalidad !== "todas" && String(l.calidad_id) !== filtroCalidad) return false;
+    if (filtroEstado !== "todos" && l.estado !== filtroEstado) return false;
+    return true;
+  });
 
-  const handleDelete = async (id: number) => {
-    if (
-      !confirm(
-        "¿Eliminar esta compra? También se eliminará el registro de limpieza asociado si existe."
-      )
-    )
-      return;
-    setDeletingId(id);
-    try {
-      await api.deleteCompra(id);
-      success("Compra eliminada del sistema");
-      fetchCompras();
-    } catch (err: any) {
-      error(err.message || "Error al eliminar la compra");
-    } finally {
-      setDeletingId(null);
+  const totalJabasDisponibles = inventario.reduce(
+    (s, i) => s + Math.max(0, Number(i.disponible_jabas || 0)),
+    0
+  );
+  const totalPorVencer = lotes
+    .filter((l) => l.estado === "por_vencer")
+    .reduce((s, l) => s + Number(l.jabas_restantes || 0), 0);
+  const totalVencidas = lotes
+    .filter((l) => l.estado === "vencido")
+    .reduce((s, l) => s + Number(l.jabas_restantes || 0), 0);
+
+  const getEstadoBadge = (estado: string, diasMin: number) => {
+    if (estado === "vencido") {
+      return (
+        <Badge className="bg-rose-100 text-rose-800 border-rose-300 text-xs font-bold gap-1">
+          <Ban className="w-3 h-3" />
+          Vencido ({diasMin}d)
+        </Badge>
+      );
     }
-  };
-
-  const handleCreateCompra = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.createCompra({
-        calidad_id: parseInt(calidadId),
-        cantidad_jabas: parseInt(cantidadJabas),
-        peso_total_kg: pesoTotal,
-        precio_por_kg: precioKg,
-        flete_por_jaba: fletePorJaba,
-        notas,
-      });
-      setModalCompraOpen(false);
-      setCalidadId("");
-      setCantidadJabas("");
-      setPesoTotal("");
-      setPrecioKg("");
-      setFletePorJaba("");
-      setNotas("");
-      success("¡Compra registrada y añadida a inventario!");
-      fetchCompras();
-    } catch (err: any) {
-      error(err.message || "Error al registrar la compra");
+    if (estado === "por_vencer") {
+      return (
+        <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-xs font-bold gap-1">
+          <AlertTriangle className="w-3 h-3" />
+          Por Vencer ({diasMin}d)
+        </Badge>
+      );
     }
+    return (
+      <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-xs font-bold gap-1">
+        <CheckCircle2 className="w-3 h-3" />
+        Vigente ({diasMin}d)
+      </Badge>
+    );
   };
-
-  // Metrics
-  const totalInvertido = compras.reduce(
-    (sum, c) => sum + Number(c.costo_total || 0),
-    0
-  );
-  const totalJabas = compras.reduce(
-    (sum, c) => sum + Number(c.cantidad_jabas || 0),
-    0
-  );
-  const totalKg = compras.reduce(
-    (sum, c) => sum + Number(c.peso_total_kg || 0),
-    0
-  );
 
   return (
     <AppLayout>
@@ -151,365 +115,347 @@ export default function ComprasPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
           <div>
             <h1 className="text-2xl font-black tracking-tight text-slate-900 flex items-center gap-2.5">
-              <ShoppingCart className="w-6 h-6 text-amber-600" />
-              Registro de Compras
+              <Package className="w-6 h-6 text-emerald-600" />
+              Inventario &amp; Control de Lotes (FEFO)
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Ingreso de nuevos lotes de huevos por peso y calidad
+              Stock real por calidad y lotes activos ordenados por prioridad de vencimiento (primero en vencer, primero en salir)
             </p>
           </div>
 
-          <Button
-            onClick={() => setModalCompraOpen(true)}
-            className="gap-2 bg-amber-500 hover:bg-amber-600 shadow-md shadow-amber-500/20"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Registrar Compra</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/compras"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-xl transition-colors"
+            >
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span>Ir a Compras</span>
+            </Link>
+            <Link
+              href="/ventas"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-xl transition-colors"
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>Despachar Venta</span>
+            </Link>
+            <Button
+              onClick={fetchData}
+              disabled={loading}
+              size="sm"
+              className="gap-2 bg-slate-900 hover:bg-slate-800 text-white"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>{loading ? "Actualizando..." : "Actualizar"}</span>
+            </Button>
+          </div>
         </div>
 
-        {/* Quick Stats Banner */}
+        {/* Summary KPI Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Card className="border-emerald-100 bg-gradient-to-br from-white to-emerald-50/30">
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Stock Total Disponible
+                </p>
+                <p className="text-2xl font-black text-emerald-700 mt-0.5">
+                  {totalJabasDisponibles.toFixed(2)} jabas
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {lotes.length} lote(s) activo(s) en almacén
+                </p>
+              </div>
+              <div className="p-3 rounded-2xl bg-emerald-100 text-emerald-700">
+                <Layers className="w-6 h-6" />
+              </div>
+            </CardContent>
+          </Card>
+
           <Card className="border-amber-100 bg-gradient-to-br from-white to-amber-50/30">
             <CardContent className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Inversión Filtrada
+                  Por Vencer (&le; 5 días)
                 </p>
-                <p className="text-xl font-extrabold text-amber-700 mt-0.5">
-                  {formatCurrency(totalInvertido)}
+                <p className="text-2xl font-black text-amber-700 mt-0.5">
+                  {totalPorVencer.toFixed(2)} jabas
                 </p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-amber-100 text-amber-700">
-                <DollarSign className="w-5 h-5" />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="border-slate-200/80">
-            <CardContent className="p-4 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Total Jabas
-                </p>
-                <p className="text-xl font-extrabold text-slate-900 mt-0.5">
-                  {totalJabas} jabas
+                <p className="text-xs text-amber-600 mt-0.5">
+                  Prioridad máxima de despacho FEFO
                 </p>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-100 text-slate-700">
-                <Package className="w-5 h-5" />
+              <div className="p-3 rounded-2xl bg-amber-100 text-amber-700">
+                <Clock className="w-6 h-6" />
               </div>
             </CardContent>
           </Card>
 
-          <Card className="border-slate-200/80">
+          <Card className="border-rose-100 bg-gradient-to-br from-white to-rose-50/30">
             <CardContent className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Peso Total Recibido
+                  Stock Vencido
                 </p>
-                <p className="text-xl font-extrabold text-slate-900 mt-0.5">
-                  {totalKg.toFixed(1)} kg
+                <p className="text-2xl font-black text-rose-700 mt-0.5">
+                  {totalVencidas.toFixed(2)} jabas
+                </p>
+                <p className="text-xs text-rose-500 mt-0.5">
+                  Requiere baja en Limpieza &amp; Merma
                 </p>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-100 text-slate-700">
-                <Scale className="w-5 h-5" />
+              <div className="p-3 rounded-2xl bg-rose-100 text-rose-700">
+                <Ban className="w-6 h-6" />
               </div>
             </CardContent>
           </Card>
         </div>
 
-        {/* Filter Toolbar */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1 rounded-xl border border-slate-200 text-xs">
-                <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                <input
-                  type="date"
-                  value={desde}
-                  onChange={(e) => setDesde(e.target.value)}
-                  aria-label="Fecha inicial"
-                  className="bg-transparent text-xs text-slate-700 focus:outline-none"
-                />
-                <span className="text-slate-300">-</span>
-                <input
-                  type="date"
-                  value={hasta}
-                  onChange={(e) => setHasta(e.target.value)}
-                  aria-label="Fecha final"
-                  className="bg-transparent text-xs text-slate-700 focus:outline-none"
-                />
-              </div>
+        {/* Stock por Calidad Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {inventario.map((item) => {
+            const disponible = Math.max(0, Number(item.disponible_jabas || 0));
+            const huevosPorJaba = item.huevos_por_jaba || 360;
+            const isPrimera = item.calidad_nombre?.toLowerCase().includes("primera");
 
-              <Select
+            return (
+              <Card
+                key={item.calidad_id}
+                className={
+                  isPrimera
+                    ? "border-emerald-200 bg-gradient-to-br from-white to-emerald-50/20"
+                    : "border-amber-200 bg-gradient-to-br from-white to-amber-50/20"
+                }
+              >
+                <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`p-2 rounded-xl text-white ${isPrimera ? "bg-emerald-600" : "bg-amber-500"
+                        }`}
+                    >
+                      <Egg className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <CardTitle className="text-base font-extrabold text-slate-900">
+                        {item.calidad_nombre}
+                      </CardTitle>
+                      <p className="text-xs text-slate-500">
+                        Precio venta: {formatCurrency(item.precio_venta_jaba)} / jaba
+                      </p>
+                    </div>
+                  </div>
+                  <Badge
+                    className={
+                      disponible > 0
+                        ? "bg-emerald-100 text-emerald-800 border-emerald-200 text-xs font-bold"
+                        : "bg-slate-100 text-slate-600 border-slate-200 text-xs font-bold"
+                    }
+                  >
+                    {disponible > 0 ? `${disponible.toFixed(2)} jabas` : "Sin Stock"}
+                  </Badge>
+                </CardHeader>
+                <CardContent className="pt-2">
+                  <div className="grid grid-cols-4 gap-2 text-center bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-400">Compradas</p>
+                      <p className="text-sm font-black text-slate-700">
+                        {item.total_compradas_jabas}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-400">Vendidas</p>
+                      <p className="text-sm font-black text-emerald-700">
+                        {Number(item.total_vendidas_jabas || 0).toFixed(2)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-400">Merma/Recl.</p>
+                      <p className="text-sm font-black text-rose-600">
+                        {Number(item.total_rotas_jabas || 0).toFixed(2)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-400">Huevos Disp.</p>
+                      <p className="text-sm font-black text-slate-900">
+                        {Math.round(disponible * huevosPorJaba).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+
+        {/* Lotes Activos Table (FEFO) */}
+        <Card>
+          <CardHeader className="pb-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <CardTitle className="text-base font-bold">
+                Detalle de Lotes Activos (Orden FEFO)
+              </CardTitle>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Los lotes con menos días restantes se descuentan automáticamente primero
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
                 value={filtroCalidad}
                 onChange={(e) => setFiltroCalidad(e.target.value)}
-                options={calidades.map((c) => ({
-                  value: String(c.id),
-                  label: c.nombre,
-                }))}
-                placeholder="Todas las Calidades"
-                className="h-9 w-44 text-xs"
-              />
-
-              <Button
-                size="sm"
-                onClick={fetchCompras}
-                variant="outline"
-                className="h-9"
+                aria-label="Filtrar por calidad"
+                className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 focus:outline-none"
               >
-                <Filter className="w-3.5 h-3.5 mr-1" />
-                Filtrar
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+                <option value="todas">Todas las calidades</option>
+                {inventario.map((i) => (
+                  <option key={i.calidad_id} value={String(i.calidad_id)}>
+                    {i.calidad_nombre}
+                  </option>
+                ))}
+              </select>
 
-        {/* Compras Table */}
-        <Card>
-          <CardHeader className="pb-3 border-b border-slate-100 flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Historial de Compras</CardTitle>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {compras.length}{" "}
-                {compras.length === 1 ? "registro" : "registros"}
-              </p>
+              <select
+                value={filtroEstado}
+                onChange={(e) => setFiltroEstado(e.target.value)}
+                aria-label="Filtrar por estado"
+                className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 focus:outline-none"
+              >
+                <option value="todos">Todos los estados</option>
+                <option value="vigente">Vigentes</option>
+                <option value="por_vencer">Por Vencer (&le; 5d)</option>
+                <option value="vencido">Vencidos</option>
+              </select>
             </div>
           </CardHeader>
+
           <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Lote #</TableHead>
-                  <TableHead>Fecha</TableHead>
-                  <TableHead>Calidad</TableHead>
-                  <TableHead>Jabas</TableHead>
-                  <TableHead>Peso Total</TableHead>
-                  <TableHead>Precio / Kg</TableHead>
-                  <TableHead>Costo Total</TableHead>
-                  <TableHead>Notas</TableHead>
-                  <TableHead className="w-16 text-right pr-4">Acción</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {compras.length === 0 ? (
+            {loading ? (
+              <div className="text-center py-14 text-slate-400 text-sm">
+                Cargando lotes del almacén...
+              </div>
+            ) : lotesFiltrados.length === 0 ? (
+              <div className="text-center py-14 text-slate-400">
+                <Package className="w-12 h-12 mx-auto mb-3 text-slate-300" />
+                <p className="font-bold text-slate-700 text-base">
+                  No hay lotes activos con stock
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Registra una nueva compra en el módulo Compras para abastecer el inventario.
+                </p>
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
                   <TableRow>
-                    <TableCell
-                      colSpan={9}
-                      className="text-center py-12 text-slate-400"
-                    >
-                      <ShoppingCart className="w-10 h-10 mx-auto mb-2 opacity-30" />
-                      <p className="font-semibold text-slate-600">
-                        No hay compras registradas
-                      </p>
-                      <p className="text-xs mt-1">
-                        Haga clic en &quot;Registrar Compra&quot; para ingresar
-                        un nuevo lote.
-                      </p>
-                    </TableCell>
+                    <TableHead>Lote / Código</TableHead>
+                    <TableHead>Calidad</TableHead>
+                    <TableHead>Fecha Postura</TableHead>
+                    <TableHead>Stock Restante</TableHead>
+                    <TableHead>Huevos Aprox.</TableHead>
+                    <TableHead>Vida Útil</TableHead>
+                    <TableHead>Estado FEFO</TableHead>
+                    <TableHead className="text-right">Acciones</TableHead>
                   </TableRow>
-                ) : (
-                  compras.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell className="font-mono text-xs font-bold text-slate-500">
-                        #{c.id}
+                </TableHeader>
+                <TableBody>
+                  {lotesFiltrados.map((lote) => (
+                    <TableRow key={lote.compra_id}>
+                      <TableCell>
+                        <div className="font-mono text-xs font-bold text-slate-700">
+                          #{lote.compra_id}
+                        </div>
+                        {lote.codigo_barras && (
+                          <div className="font-mono text-[11px] font-semibold text-emerald-700">
+                            {lote.codigo_barras}
+                          </div>
+                        )}
                       </TableCell>
-                      <TableCell className="text-xs text-slate-600 whitespace-nowrap">
-                        {formatDate(c.fecha)}
+                      <TableCell className="font-semibold text-slate-900">
+                        {lote.calidad_nombre}
                       </TableCell>
-                      <TableCell className="font-bold text-slate-900">
-                        {c.calidad?.nombre}
+                      <TableCell className="text-xs text-slate-600">
+                        {formatDate(lote.fecha_postura)}
                       </TableCell>
-                      <TableCell className="font-semibold text-slate-800">
-                        {c.cantidad_jabas} jabas
+                      <TableCell className="font-bold text-emerald-700">
+                        {Number(lote.jabas_restantes).toFixed(2)} jabas
                       </TableCell>
-                      <TableCell className="text-xs text-slate-700">
-                        {Number(c.peso_total_kg).toFixed(2)} kg
+                      <TableCell className="text-xs text-slate-600">
+                        {Number(lote.huevos_restantes || 0).toLocaleString()} uds.
                       </TableCell>
-                      <TableCell className="text-xs text-slate-700">
-                        {formatCurrency(Number(c.precio_por_kg))} / kg
+                      <TableCell className="w-40">
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px] text-slate-500 font-semibold">
+                            <span>Día {lote.dias_transcurridos}</span>
+                            <span>Máx {lote.dias_conservacion_max}d</span>
+                          </div>
+                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${lote.estado === "vencido"
+                                ? "bg-rose-500"
+                                : lote.estado === "por_vencer"
+                                  ? "bg-amber-500"
+                                  : "bg-emerald-500"
+                                }`}
+                              style={{
+                                width: `${Math.min(100, Math.max(6, 100 - (lote.porcentaje_vida || 0)))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
                       </TableCell>
-                      <TableCell className="font-extrabold text-amber-800">
-                        {formatCurrency(Number(c.costo_total))}
+                      <TableCell>
+                        {getEstadoBadge(lote.estado, lote.dias_restantes_min)}
                       </TableCell>
-                      <TableCell className="text-xs text-slate-500 max-w-xs truncate">
-                        {c.notas || "-"}
-                      </TableCell>
-                      <TableCell className="text-right pr-4">
-                        <button
-                          onClick={() => handleDelete(c.id)}
-                          disabled={deletingId === c.id}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Eliminar compra"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {lote.codigo_barras && (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-xs gap-1"
+                                onClick={() =>
+                                  setStickerLote({
+                                    compra_id: lote.compra_id,
+                                    codigo_barras: lote.codigo_barras,
+                                    calidad_nombre: lote.calidad_nombre,
+                                    origen_galpon: lote.origen_galpon,
+                                    fecha_postura: lote.fecha_postura,
+                                    fecha_vencimiento: lote.fecha_vencimiento_max,
+                                    jabas_compradas: lote.jabas_compradas,
+                                    huevos_por_jaba: lote.huevos_por_jaba,
+                                  })
+                                }
+                              >
+                                <QrCode className="w-3 h-3" />
+                                Sticker
+                              </Button>
+                              <Link
+                                href={`/trazabilidad?codigo=${encodeURIComponent(lote.codigo_barras)}`}
+                                className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold"
+                              >
+                                <Activity className="w-3 h-3" />
+                                Trazabilidad
+                              </Link>
+                            </>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
           </CardContent>
         </Card>
 
-        {/* Modal: Registrar Compra */}
-        <DialogModal
-          isOpen={modalCompraOpen}
-          onClose={() => setModalCompraOpen(false)}
-          title="Registrar Nueva Compra"
-          description="Ingrese los datos del proveedor y pesaje para crear el lote"
-          maxWidth="2xl"
-          onSubmit={handleCreateCompra}
-          footer={
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setModalCompraOpen(false)}
-                className="w-full sm:w-auto min-h-[44px] h-11 text-sm font-semibold"
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="submit"
-                className="w-full sm:w-auto min-h-[44px] h-11 text-sm font-semibold bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold"
-              >
-                Confirmar y Guardar Compra
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-4 sm:space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-              {/* Calidad Selector */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase text-slate-600">
-                  Calidad de Huevo
-                </Label>
-                <Select
-                  value={calidadId}
-                  onChange={(e) => setCalidadId(e.target.value)}
-                  options={calidades.map((c) => ({
-                    value: String(c.id),
-                    label: c.nombre,
-                  }))}
-                  placeholder="Seleccionar calidad"
-                  required
-                  className="h-10"
-                />
-              </div>
-
-              {/* Cantidad Jabas */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase text-slate-600">
-                  Cantidad de Jabas
-                </Label>
-                <Input
-                  type="number"
-                  value={cantidadJabas}
-                  onChange={(e) => setCantidadJabas(e.target.value)}
-                  placeholder="Ej. 50"
-                  required
-                  min="1"
-                  className="h-10"
-                />
-              </div>
-
-              {/* Peso Total */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase text-slate-600">
-                  Peso Total (Kg)
-                </Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={pesoTotal}
-                  onChange={(e) => setPesoTotal(e.target.value)}
-                  placeholder="Ej. 1150.5"
-                  required
-                  min="0"
-                  className="h-10"
-                />
-              </div>
-
-              {/* Precio por Kg */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase text-slate-600">
-                  Precio por Kg (S/)
-                </Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={precioKg}
-                  onChange={(e) => setPrecioKg(e.target.value)}
-                  placeholder="Ej. 6.20"
-                  required
-                  min="0"
-                  className="h-10"
-                />
-              </div>
-
-              {/* Flete por Jaba */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold uppercase text-slate-600">
-                  Flete por Jaba (S/)
-                </Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={fletePorJaba}
-                  onChange={(e) => setFletePorJaba(e.target.value)}
-                  placeholder="Ej. 3.50 (2-5 soles según carro)"
-                  min="0"
-                  className="h-10"
-                />
-              </div>
-            </div>
-
-            {/* Notas */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold uppercase text-slate-600">
-                Observaciones / Proveedor
-              </Label>
-              <Input
-                value={notas}
-                onChange={(e) => setNotas(e.target.value)}
-                placeholder="Nombre del proveedor, placa del camión o detalles..."
-                className="h-10 w-full"
-              />
-            </div>
-
-            {/* Live Calculation Box */}
-            <div className="p-3 sm:p-4 rounded-2xl bg-amber-50/80 border border-amber-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 mt-4">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-amber-900 uppercase tracking-wider">
-                  Costo Total de Inversión
-                </p>
-                <p className="text-xs text-amber-700 break-words">
-                  {pesoTotal || 0} kg &times; S/
-                  {Number(precioKg || 0).toFixed(2)}/kg
-                  {costoPorJabaCalculado > 0 && (
-                    <span className="font-semibold block sm:inline sm:ml-2">
-                      (~S/{costoPorJabaCalculado.toFixed(2)} por jaba)
-                    </span>
-                  )}
-                  {fleteTotalCalculado > 0 && (
-                    <span className="font-semibold block sm:inline sm:ml-2 text-rose-700">
-                      + Flete: {formatCurrency(fleteTotalCalculado)}
-                    </span>
-                  )}
-                </p>
-              </div>
-              <p className="text-xl sm:text-2xl font-black text-amber-950 break-words">
-                {formatCurrency(costoTotalCalculado)}
-              </p>
-            </div>
-
-          </div>
-        </DialogModal>
+        <BarcodeStickerModal
+          isOpen={Boolean(stickerLote)}
+          onClose={() => setStickerLote(null)}
+          lote={stickerLote}
+        />
       </div>
     </AppLayout>
   );
 }
+

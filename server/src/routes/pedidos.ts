@@ -1,8 +1,9 @@
 import { Router, Response } from 'express';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, isStaffRole, requireStaff } from '../middleware/auth';
 import prisma from '../prisma';
 import { getInventario } from '../services/inventario';
 import { notifyAdminNewOrder } from '../services/notifications';
+import { descontarStockFEFO, LoteDescontado } from '../services/lotes';
 
 export const pedidosRouter = Router();
 
@@ -129,7 +130,15 @@ pedidosRouter.post('/', async (req: AuthRequest, res: Response) => {
         });
       }
 
-      const precioUnit = calcularPrecioUnitario(Number(infoCalidad.precio_venta_jaba), unidad);
+      const precioBaseJaba = Number(infoCalidad.precio_venta_jaba);
+      const promoActiva =
+        Number(infoCalidad.descuento_activo_pct || 0) > 0 &&
+        (!infoCalidad.promo_expira_en || new Date(infoCalidad.promo_expira_en) > now);
+      const precioEfectivoJaba = promoActiva
+        ? Number((precioBaseJaba * (1 - Number(infoCalidad.descuento_activo_pct) / 100)).toFixed(2))
+        : precioBaseJaba;
+
+      const precioUnit = calcularPrecioUnitario(precioEfectivoJaba, unidad);
       const subtotal = Number((precioUnit * cantidad).toFixed(2));
 
       totalPedido += subtotal;
@@ -150,7 +159,7 @@ pedidosRouter.post('/', async (req: AuthRequest, res: Response) => {
     let clienteNombre = req.userName || 'Cliente';
     let clienteTel = telefono_contacto;
 
-    if (req.userRole !== 'admin') {
+    if (!isStaffRole(req.userRole)) {
       const user = await prisma.usuario.findUnique({ where: { id: userId } });
       if (user) {
         clienteNombre = user.nombre;
@@ -223,9 +232,13 @@ pedidosRouter.post('/', async (req: AuthRequest, res: Response) => {
     });
 
     res.status(201).json({
-      message: 'Pedido realizado con éxito',
+      message: 'Pedido registrado con éxito',
       pedido: nuevoPedido,
-      notificacion,
+      notificacion: {
+        whatsappUrl: notificacion.whatsappUrl,
+        message: notificacion.message,
+      },
+      telegramNotificado: notificacion.telegramNotificado,
     });
   } catch (error: any) {
     console.error('Error al registrar pedido:', error);
@@ -244,7 +257,7 @@ pedidosRouter.get('/', async (req: AuthRequest, res: Response) => {
     }
 
     const where: any = {};
-    if (userRole !== 'admin') {
+    if (!isStaffRole(userRole)) {
       where.usuario_id = userId;
     }
 
@@ -268,8 +281,8 @@ pedidosRouter.get('/', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// PATCH /api/pedidos/:id/estado - Actualizar estado de pedido (Admin)
-pedidosRouter.patch('/:id/estado', async (req: AuthRequest, res: Response) => {
+// PATCH /api/pedidos/:id/estado - Actualizar estado de pedido (Admin) con descuento FEFO al confirmar
+pedidosRouter.patch('/:id/estado', requireStaff, async (req: AuthRequest, res: Response) => {
   try {
     const id = parseInt(req.params.id);
     const { estado } = req.body;
@@ -279,18 +292,98 @@ pedidosRouter.patch('/:id/estado', async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'Estado de pedido no válido' });
     }
 
-    const pedidoActualizado = await prisma.pedido.update({
-      where: { id },
-      data: { estado },
-      include: {
-        items: { include: { calidad: true } },
-        usuario: { select: { id: true, nombre: true, email: true, telefono: true } },
-      },
+    const resultado = await prisma.$transaction(async (tx) => {
+      const pedidoActual = await tx.pedido.findUnique({
+        where: { id },
+        include: {
+          items: { include: { calidad: true } },
+          usuario: { select: { id: true, nombre: true, email: true, telefono: true } },
+          ventas: true,
+        },
+      });
+
+      if (!pedidoActual) {
+        throw new Error('Pedido no encontrado');
+      }
+
+      const lotesDescontados: LoteDescontado[] = [];
+
+      // Al confirmar despacho (o pasar directo a en_camino/entregado sin haber confirmado antes),
+      // descontar stock siguiendo FEFO y crear las ventas asociadas al pedido si aún no existen.
+      const requiereDescuento =
+        ['confirmado', 'en_camino', 'entregado'].includes(estado) &&
+        pedidoActual.ventas.length === 0;
+
+      if (requiereDescuento) {
+        const ahora = new Date();
+        for (const item of pedidoActual.items) {
+          const jabasItem = Number(item.cantidad_jabas);
+          const precioPorJaba = Number(item.calidad.precio_venta_jaba) > 0
+            ? Number(item.calidad.precio_venta_jaba)
+            : Number((Number(item.subtotal) / (jabasItem || 1)).toFixed(2));
+
+          const asignaciones = await descontarStockFEFO(tx, item.calidad_id, jabasItem);
+
+          for (const asig of asignaciones) {
+            const proporcion = jabasItem > 0 ? asig.jabas_descontadas / jabasItem : 1;
+            const unidadesLote = Number((Number(item.cantidad_unidades) * proporcion).toFixed(2));
+            const subtotalLote = Number((Number(item.subtotal) * proporcion).toFixed(2));
+
+            await tx.venta.create({
+              data: {
+                fecha: ahora,
+                calidad_id: item.calidad_id,
+                unidad_medida: item.unidad_medida,
+                cantidad_unidades: unidadesLote,
+                cantidad_jabas: asig.jabas_descontadas,
+                precio_por_jaba: precioPorJaba,
+                total: subtotalLote,
+                notas: `Despacho Pedido #PED-${pedidoActual.id} (FEFO Lote #${asig.compra_id})`,
+                cliente: pedidoActual.usuario?.nombre || 'Cliente Tienda',
+                tipo_pago: 'contado',
+                estado_pago: 'pagado',
+                saldo_pendiente: 0,
+                compra_id: asig.compra_id,
+                pedido_id: pedidoActual.id,
+                pagos: {
+                  create: {
+                    monto: subtotalLote,
+                    fecha: ahora,
+                    notas: `Pago Pedido #PED-${pedidoActual.id}`,
+                  },
+                },
+              },
+            });
+
+            lotesDescontados.push(asig);
+          }
+        }
+      }
+
+      const pedidoActualizado = await tx.pedido.update({
+        where: { id },
+        data: { estado },
+        include: {
+          items: { include: { calidad: true } },
+          usuario: { select: { id: true, nombre: true, email: true, telefono: true } },
+        },
+      });
+
+      return { pedidoActualizado, lotesDescontados };
     });
 
-    res.json(pedidoActualizado);
+    res.json({
+      ...resultado.pedidoActualizado,
+      lotes_descontados: resultado.lotesDescontados,
+    });
   } catch (error: any) {
     console.error('Error al actualizar estado de pedido:', error);
-    res.status(500).json({ error: 'Error al actualizar pedido' });
+    const status =
+      error.message === 'Pedido no encontrado'
+        ? 404
+        : error.message?.includes('Stock insuficiente')
+          ? 400
+          : 500;
+    res.status(status).json({ error: error.message || 'Error al actualizar pedido' });
   }
 });

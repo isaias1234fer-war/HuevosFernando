@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, requireAdmin } from '../middleware/auth';
 import prisma from '../prisma';
-import { sugerirLoteFIFO } from '../services/lotes';
+import { descontarStockFEFO, LoteDescontado } from '../services/lotes';
 
 export const ventasRouter = Router();
 
@@ -14,6 +14,17 @@ function convertirAJabas(cantidad: number, unidad: string): number {
     case 'celdas':   return cantidad / 12;      // 1 celda   = 1/12 jaba (30 huevos)
     case 'unidades': return cantidad / 360;     // 1 unidad  = 1/360 jaba
     default:         return cantidad;
+  }
+}
+
+// Helper para convertir jabas descontadas de vuelta a unidades de la venta
+function convertirDesdeJabas(jabas: number, unidad: string): number {
+  switch (unidad) {
+    case 'jabas':    return Number(jabas.toFixed(2));
+    case 'paquetes': return Number((jabas * 2).toFixed(2));
+    case 'celdas':   return Number((jabas * 12).toFixed(2));
+    case 'unidades': return Math.round(jabas * 360);
+    default:         return Number(jabas.toFixed(2));
   }
 }
 
@@ -35,47 +46,66 @@ ventasRouter.post('/', async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'Faltan campos requeridos' });
     }
 
-    // Convertir la cantidad de la unidad indicada a jabas para stock
     const cantidad_jabas = convertirAJabas(Number(cantidad_unidades), unidad_medida);
-    const total = cantidad_jabas * Number(precio_por_jaba);
+    const fechaVenta = fecha ? new Date(fecha) : new Date();
     const isFiado = tipo_pago === 'fiado';
+    const lotePreferido = compra_id ? parseInt(compra_id) : null;
 
-    let loteId = compra_id ? parseInt(compra_id) : null;
-    if (!loteId) {
-      loteId = await sugerirLoteFIFO(parseInt(calidad_id));
-    }
-
-    const venta = await prisma.venta.create({
-      data: {
-        fecha: fecha ? new Date(fecha) : new Date(),
-        calidad_id: parseInt(calidad_id),
-        unidad_medida,
-        cantidad_unidades: Number(cantidad_unidades),
+    const resultado = await prisma.$transaction(async (tx) => {
+      const lotesDescontados = await descontarStockFEFO(
+        tx,
+        parseInt(calidad_id),
         cantidad_jabas,
-        precio_por_jaba,
-        total,
-        notas,
-        cliente: isFiado ? (cliente || null) : cliente || null,
-        tipo_pago: isFiado ? 'fiado' : 'contado',
-        estado_pago: isFiado ? 'pendiente' : 'pagado',
-        saldo_pendiente: isFiado ? total : 0,
-        compra_id: loteId || undefined,
-        pagos: isFiado ? undefined : {
-          create: { monto: total, fecha: fecha ? new Date(fecha) : new Date(), notas: 'Pago al contado' },
-        },
-      },
-      include: { calidad: true, compra: true, pagos: true },
+        lotePreferido
+      );
+
+      const ventasCreadas = [];
+      for (const lote of lotesDescontados) {
+        const subtotalLote = Number((lote.jabas_descontadas * Number(precio_por_jaba)).toFixed(2));
+        const unidadesLote = convertirDesdeJabas(lote.jabas_descontadas, unidad_medida);
+
+        const venta = await tx.venta.create({
+          data: {
+            fecha: fechaVenta,
+            calidad_id: parseInt(calidad_id),
+            unidad_medida,
+            cantidad_unidades: unidadesLote,
+            cantidad_jabas: lote.jabas_descontadas,
+            precio_por_jaba,
+            total: subtotalLote,
+            notas,
+            cliente: cliente || null,
+            tipo_pago: isFiado ? 'fiado' : 'contado',
+            estado_pago: isFiado ? 'pendiente' : 'pagado',
+            saldo_pendiente: isFiado ? subtotalLote : 0,
+            compra_id: lote.compra_id,
+            pagos: isFiado
+              ? undefined
+              : {
+                  create: { monto: subtotalLote, fecha: fechaVenta, notas: 'Pago al contado' },
+                },
+          },
+          include: { calidad: true, compra: true, pagos: true },
+        });
+        ventasCreadas.push(venta);
+      }
+
+      return { ventasCreadas, lotesDescontados };
     });
 
-    res.status(201).json(venta);
+    res.status(201).json({
+      ...resultado.ventasCreadas[0],
+      ventas_creadas: resultado.ventasCreadas,
+      lotes_descontados: resultado.lotesDescontados,
+    });
   } catch (error: any) {
     console.error('Error al crear venta:', error);
-    res.status(500).json({ error: error.message || 'Error al crear la venta' });
+    const status = error.message?.includes('Stock insuficiente') ? 400 : 500;
+    res.status(status).json({ error: error.message || 'Error al crear la venta' });
   }
 });
 
-// POST /api/ventas/lote — Venta con múltiples productos/calidades en una sola transacción
-// Body: { fecha?, cliente?, tipo_pago, notas?, items: [{calidad_id, unidad_medida, cantidad_unidades, precio_por_jaba, compra_id?}] }
+// POST /api/ventas/lote — Venta con múltiples productos/calidades en una sola transacción con FEFO
 ventasRouter.post('/lote', async (req: AuthRequest, res: Response) => {
   try {
     const { fecha, cliente, tipo_pago, notas, items } = req.body;
@@ -87,59 +117,66 @@ ventasRouter.post('/lote', async (req: AuthRequest, res: Response) => {
     const isFiado = tipo_pago === 'fiado';
     const fechaVenta = fecha ? new Date(fecha) : new Date();
     const ventasCreadas: any[] = [];
+    const lotesDescontadosTotal: LoteDescontado[] = [];
 
-    // Usar transacción de BD para atomicidad
+    // Usar transacción de BD para atomicidad y descuento FEFO
     await prisma.$transaction(async (tx) => {
-      let totalGlobal = 0;
-
-      // Primero calcular todos los items
-      const itemsProcesados = await Promise.all(items.map(async (item: any) => {
+      for (const item of items) {
         const { calidad_id, unidad_medida = 'jabas', cantidad_unidades, precio_por_jaba, compra_id } = item;
         if (!calidad_id || !cantidad_unidades || !precio_por_jaba) {
-          throw new Error(`Item inválido: faltan campos`);
+          throw new Error('Item inválido: faltan campos');
         }
         const cantidad_jabas = convertirAJabas(Number(cantidad_unidades), unidad_medida);
-        const subtotal = cantidad_jabas * Number(precio_por_jaba);
-        totalGlobal += subtotal;
+        const lotePreferido = compra_id ? parseInt(compra_id) : null;
 
-        let loteId = compra_id ? parseInt(compra_id) : null;
-        if (!loteId) {
-          loteId = await sugerirLoteFIFO(parseInt(calidad_id));
-        }
-        return { calidad_id, unidad_medida, cantidad_unidades, cantidad_jabas, precio_por_jaba, subtotal, loteId };
-      }));
+        const asignaciones = await descontarStockFEFO(
+          tx,
+          parseInt(calidad_id),
+          cantidad_jabas,
+          lotePreferido
+        );
 
-      // Crear una venta por cada línea de producto bajo la misma transacción
-      for (const item of itemsProcesados) {
-        const venta = await tx.venta.create({
-          data: {
-            fecha: fechaVenta,
-            calidad_id: parseInt(item.calidad_id),
-            unidad_medida: item.unidad_medida,
-            cantidad_unidades: Number(item.cantidad_unidades),
-            cantidad_jabas: item.cantidad_jabas,
-            precio_por_jaba: item.precio_por_jaba,
-            total: item.subtotal,
-            notas,
-            cliente: cliente || null,
-            tipo_pago: isFiado ? 'fiado' : 'contado',
-            estado_pago: isFiado ? 'pendiente' : 'pagado',
-            saldo_pendiente: isFiado ? item.subtotal : 0,
-            compra_id: item.loteId || undefined,
-            pagos: isFiado ? undefined : {
-              create: { monto: item.subtotal, fecha: fechaVenta, notas: 'Pago al contado' },
+        for (const asig of asignaciones) {
+          const subtotalLote = Number((asig.jabas_descontadas * Number(precio_por_jaba)).toFixed(2));
+          const unidadesLote = convertirDesdeJabas(asig.jabas_descontadas, unidad_medida);
+
+          const venta = await tx.venta.create({
+            data: {
+              fecha: fechaVenta,
+              calidad_id: parseInt(calidad_id),
+              unidad_medida,
+              cantidad_unidades: unidadesLote,
+              cantidad_jabas: asig.jabas_descontadas,
+              precio_por_jaba,
+              total: subtotalLote,
+              notas,
+              cliente: cliente || null,
+              tipo_pago: isFiado ? 'fiado' : 'contado',
+              estado_pago: isFiado ? 'pendiente' : 'pagado',
+              saldo_pendiente: isFiado ? subtotalLote : 0,
+              compra_id: asig.compra_id,
+              pagos: isFiado
+                ? undefined
+                : {
+                    create: { monto: subtotalLote, fecha: fechaVenta, notas: 'Pago al contado' },
+                  },
             },
-          },
-          include: { calidad: true, compra: true, pagos: true },
-        });
-        ventasCreadas.push(venta);
+            include: { calidad: true, compra: true, pagos: true },
+          });
+          ventasCreadas.push(venta);
+          lotesDescontadosTotal.push(asig);
+        }
       }
     });
 
-    res.status(201).json(ventasCreadas);
+    res.status(201).json({
+      ventas: ventasCreadas,
+      lotes_descontados: lotesDescontadosTotal,
+    });
   } catch (error: any) {
     console.error('Error al crear venta múltiple:', error);
-    res.status(500).json({ error: error.message || 'Error al registrar la venta' });
+    const status = error.message?.includes('Stock insuficiente') ? 400 : 500;
+    res.status(status).json({ error: error.message || 'Error al registrar la venta' });
   }
 });
 
@@ -190,7 +227,7 @@ ventasRouter.get('/:id/pagos', async (req: AuthRequest, res: Response) => {
   }
 });
 
-ventasRouter.delete('/:id', async (req: AuthRequest, res: Response) => {
+ventasRouter.delete('/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const id = parseInt(req.params.id);
 

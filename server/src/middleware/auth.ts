@@ -10,6 +10,16 @@ export interface AuthRequest extends Request {
   userEmail?: string;
 }
 
+export function isAdminRole(role?: string): boolean {
+  const r = (role || '').toUpperCase();
+  return r === 'ADMIN';
+}
+
+export function isStaffRole(role?: string): boolean {
+  const r = (role || '').toUpperCase();
+  return r === 'ADMIN' || r === 'OPERADOR';
+}
+
 export function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
   const token = req.cookies?.token || req.headers.authorization?.replace('Bearer ', '');
 
@@ -25,7 +35,7 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
       email?: string;
     };
     req.userId = decoded.userId;
-    req.userRole = decoded.role || 'admin';
+    req.userRole = decoded.role || 'cliente';
     req.userName = decoded.name;
     req.userEmail = decoded.email;
     next();
@@ -35,8 +45,15 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
 }
 
 export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
-  if (req.userRole !== 'admin') {
-    return res.status(403).json({ error: 'Acceso denegado: se requieren privilegios de Administrador' });
+  if (!isAdminRole(req.userRole)) {
+    return res.status(403).json({ error: 'Acceso denegado: se requieren privilegios de ADMIN' });
+  }
+  next();
+}
+
+export function requireStaff(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!isStaffRole(req.userRole)) {
+    return res.status(403).json({ error: 'Acceso denegado: requiere rol ADMIN u OPERADOR' });
   }
   next();
 }

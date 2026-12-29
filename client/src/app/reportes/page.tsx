@@ -331,6 +331,105 @@ export default function ReportesPage() {
           </Card>
         </div>
 
+        {/* Eficiencia de Rotación y Merma Evitada */}
+        <Card className="border-emerald-200/80">
+          <CardHeader className="pb-2 border-b border-slate-100">
+            <CardTitle className="text-base font-bold flex items-center gap-2">
+              <Layers className="w-4 h-4 text-emerald-600" />
+              Eficiencia de Rotación y Merma Evitada (FEFO)
+            </CardTitle>
+            <p className="text-xs text-slate-500">
+              Comparativa de jabas vendidas oportunamente (&lt; 25 días desde postura) frente a mermas, vencimientos o degradación a cuarta calidad en el rango seleccionado
+            </p>
+          </CardHeader>
+          <CardContent className="pt-5 space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <p className="text-xs font-bold uppercase text-emerald-700">
+                  Venta Oportuna (&lt; 25 días)
+                </p>
+                <p className="text-2xl font-black text-emerald-800 mt-1">
+                  {resumen?.eficiencia_rotacion?.porcentaje_oportunas ?? 0}%
+                </p>
+                <p className="text-xs text-emerald-700 mt-0.5">
+                  {resumen?.eficiencia_rotacion?.jabas_vendidas_oportunas ?? 0} jabas despachadas a tiempo
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200">
+                <p className="text-xs font-bold uppercase text-rose-700">
+                  Perdidas o Degradadas
+                </p>
+                <p className="text-2xl font-black text-rose-800 mt-1">
+                  {resumen?.eficiencia_rotacion?.porcentaje_perdidas_degradadas ?? 0}%
+                </p>
+                <p className="text-xs text-rose-700 mt-0.5">
+                  {resumen?.eficiencia_rotacion?.jabas_perdidas_degradadas ?? 0} jabas (merma, vencidas o 4ta)
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200">
+                <p className="text-xs font-bold uppercase text-amber-800">
+                  Tasa de Merma Evitada
+                </p>
+                <p className="text-2xl font-black text-amber-900 mt-1">
+                  {resumen?.eficiencia_rotacion?.tasa_merma_evitada ?? 100}%
+                </p>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  Sobre {resumen?.eficiencia_rotacion?.total_jabas_evaluadas ?? 0} jabas evaluadas
+                </p>
+              </div>
+            </div>
+
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={[
+                    {
+                      categoria: "Venta Oportuna (<25d)",
+                      jabas: resumen?.eficiencia_rotacion?.jabas_vendidas_oportunas ?? 0,
+                      fill: "#059669",
+                    },
+                    {
+                      categoria: "Venta Tardía (≥25d)",
+                      jabas: resumen?.eficiencia_rotacion?.jabas_vendidas_tardias ?? 0,
+                      fill: "#f59e0b",
+                    },
+                    {
+                      categoria: "Degradadas a 4ta",
+                      jabas: resumen?.eficiencia_rotacion?.jabas_degradadas_cuarta ?? 0,
+                      fill: "#0284c7",
+                    },
+                    {
+                      categoria: "Merma / Vencidas",
+                      jabas:
+                        (resumen?.eficiencia_rotacion?.jabas_merma ?? 0) +
+                        (resumen?.eficiencia_rotacion?.jabas_vencidas ?? 0),
+                      fill: "#e11d48",
+                    },
+                  ]}
+                  margin={{ top: 10, right: 20, left: 0, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="categoria" stroke="#64748b" fontSize={11} tickLine={false} />
+                  <YAxis stroke="#64748b" fontSize={11} tickLine={false} />
+                  <Tooltip formatter={(v: number) => `${v} jabas`} />
+                  <Bar dataKey="jabas" name="Jabas" radius={[6, 6, 0, 0]}>
+                    {[
+                      "#059669",
+                      "#f59e0b",
+                      "#0284c7",
+                      "#e11d48",
+                    ].map((color, idx) => (
+                      <Cell key={idx} fill={color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Ganancia por Calidad Detallada con exportación */}
         <Card>
           <CardHeader className="pb-3 border-b border-slate-100 flex flex-row items-center justify-between">

@@ -1,6 +1,8 @@
 import prisma from '../prisma';
+import { ensureCodigosBarras } from './codigos';
 
 export async function getLotes() {
+  await ensureCodigosBarras();
   const config = await prisma.configuracion.findFirst();
   const huevosPorJaba = config?.huevos_por_jaba || 360;
 
@@ -64,6 +66,8 @@ export async function getLotes() {
 
     lotes.push({
       compra_id: c.id,
+      codigo_barras: c.codigo_barras,
+      origen_galpon: c.origen_galpon || null,
       calidad_id: c.calidad_id,
       calidad_nombre: c.calidad.nombre,
       tipo_calidad: isPrimera ? 'primera' : isCuarta ? 'cuarta' : 'otra',
@@ -132,8 +136,9 @@ export async function getResumenVencimientos() {
     const minDias = lotesCat.length > 0 ? Math.min(...lotesCat.map((l) => l.dias_restantes_min)) : 0;
     const maxDias = lotesCat.length > 0 ? Math.max(...lotesCat.map((l) => l.dias_restantes_max)) : 0;
 
-    let estadoSalud: 'optimo' | 'alerta' | 'critico' = 'optimo';
-    if (jabasVencidasCat > 0) estadoSalud = 'critico';
+    let estadoSalud: 'optimo' | 'alerta' | 'critico' | 'sin_stock' = 'optimo';
+    if (lotesCat.length === 0 || jabasTotal <= 0) estadoSalud = 'sin_stock';
+    else if (jabasVencidasCat > 0) estadoSalud = 'critico';
     else if (jabasVencer > 0 || minDias <= 5) estadoSalud = 'alerta';
 
     return {
@@ -171,4 +176,144 @@ export async function sugerirLoteFIFO(calidadId: number): Promise<number | null>
   );
   disponibles.sort((a, b) => new Date(a.fecha_postura).getTime() - new Date(b.fecha_postura).getTime());
   return disponibles.length > 0 ? disponibles[0].compra_id : null;
+}
+
+export interface LoteDescontado {
+  compra_id: number;
+  calidad_id: number;
+  calidad_nombre: string;
+  fecha_postura: Date;
+  dias_restantes: number;
+  jabas_descontadas: number;
+  jabas_restantes_lote: number;
+}
+
+/**
+ * Descuenta jabas siguiendo la lógica FEFO (First Expired, First Out)
+ * dentro de una transacción Prisma, priorizando el lote activo más próximo a vencer.
+ */
+export async function descontarStockFEFO(
+  tx: any,
+  calidadId: number,
+  jabasSolicitadas: number,
+  compraIdPreferido?: number | null
+): Promise<LoteDescontado[]> {
+  if (jabasSolicitadas <= 0) {
+    throw new Error('La cantidad de jabas a descontar debe ser mayor a 0');
+  }
+
+  const compras = await tx.compra.findMany({
+    where: { calidad_id: calidadId },
+    include: {
+      calidad: true,
+      limpiezas: true,
+      ventas: { select: { cantidad_jabas: true } },
+    },
+  });
+
+  if (!compras || compras.length === 0) {
+    throw new Error(`No existen lotes registrados para la calidad ID ${calidadId}`);
+  }
+
+  const ahora = new Date();
+  const msPorDia = 1000 * 60 * 60 * 24;
+
+  const lotesConStock = compras
+    .map((c: any) => {
+      const isPrimera = c.calidad.nombre.toLowerCase().includes('primera');
+      const isCuarta =
+        c.calidad.nombre.toLowerCase().includes('cuarta') ||
+        c.calidad.nombre.toLowerCase().includes('manchado');
+      const diasMin = c.calidad.dias_conservacion_min || (isPrimera ? 30 : isCuarta ? 21 : 30);
+      const diasMax = c.calidad.dias_conservacion_max || (isPrimera ? 30 : isCuarta ? 30 : 30);
+
+      const jabasRotas = c.limpiezas.reduce(
+        (sum: number, l: any) => sum + Number(l.jabas_rotas_equivalente),
+        0
+      );
+      const jabasVendidas = c.ventas.reduce(
+        (sum: number, v: any) => sum + Number(v.cantidad_jabas),
+        0
+      );
+      const jabasRestantes = Number((c.cantidad_jabas - jabasRotas - jabasVendidas).toFixed(4));
+
+      const fechaBase = c.fecha_postura ? new Date(c.fecha_postura) : new Date(c.fecha);
+      const fechaVenMin = new Date(fechaBase);
+      fechaVenMin.setDate(fechaVenMin.getDate() + diasMin);
+
+      const fechaVenMax = new Date(fechaBase);
+      fechaVenMax.setDate(fechaVenMax.getDate() + diasMax);
+
+      const diasRestantes = Math.ceil((fechaVenMin.getTime() - ahora.getTime()) / msPorDia);
+      const diasRestantesMax = Math.ceil((fechaVenMax.getTime() - ahora.getTime()) / msPorDia);
+      const estaVencido = diasRestantesMax <= 0 || ahora > fechaVenMax;
+
+      return {
+        compra_id: c.id,
+        calidad_id: c.calidad_id,
+        calidad_nombre: c.calidad.nombre,
+        fecha_postura: fechaBase,
+        dias_restantes: diasRestantes,
+        dias_restantes_max: diasRestantesMax,
+        esta_vencido: estaVencido,
+        jabas_restantes: jabasRestantes,
+      };
+    })
+    .filter((l: any) => l.jabas_restantes > 0.0001);
+
+  // Excluir completamente los lotes vencidos del stock vendible
+  const lotesDisponibles = lotesConStock.filter((l: any) => !l.esta_vencido);
+  const jabasVencidas = lotesConStock
+    .filter((l: any) => l.esta_vencido)
+    .reduce((sum: number, l: any) => sum + l.jabas_restantes, 0);
+
+  const totalDisponible = lotesDisponibles.reduce(
+    (sum: number, l: any) => sum + l.jabas_restantes,
+    0
+  );
+
+  if (totalDisponible + 0.0001 < jabasSolicitadas) {
+    const nombreCal = compras[0]?.calidad?.nombre || `ID ${calidadId}`;
+    const avisoVencidas =
+      jabasVencidas > 0
+        ? ` Existen ${jabasVencidas.toFixed(2)} jabas vencidas que requieren baja por merma.`
+        : '';
+    throw new Error(
+      `Stock fresco insuficiente para "${nombreCal}". Disponible vigente: ${totalDisponible.toFixed(2)} jabas, solicitado: ${jabasSolicitadas.toFixed(2)} jabas.${avisoVencidas}`
+    );
+  }
+
+  // Ordenar FEFO: primero los lotes vigentes más próximos a vencer (menor dias_restantes)
+  lotesDisponibles.sort((a: any, b: any) => {
+    if (compraIdPreferido) {
+      if (a.compra_id === compraIdPreferido && b.compra_id !== compraIdPreferido) return -1;
+      if (b.compra_id === compraIdPreferido && a.compra_id !== compraIdPreferido) return 1;
+    }
+    if (a.dias_restantes !== b.dias_restantes) return a.dias_restantes - b.dias_restantes;
+    return a.fecha_postura.getTime() - b.fecha_postura.getTime();
+  });
+
+  let pendiente = jabasSolicitadas;
+  const descontados: LoteDescontado[] = [];
+
+  for (const lote of lotesDisponibles) {
+    if (pendiente <= 0.0001) break;
+    const tomar = Math.min(pendiente, lote.jabas_restantes);
+    const tomarRedondeado = Number(tomar.toFixed(4));
+    if (tomarRedondeado <= 0) continue;
+
+    descontados.push({
+      compra_id: lote.compra_id,
+      calidad_id: lote.calidad_id,
+      calidad_nombre: lote.calidad_nombre,
+      fecha_postura: lote.fecha_postura,
+      dias_restantes: lote.dias_restantes,
+      jabas_descontadas: tomarRedondeado,
+      jabas_restantes_lote: Number(Math.max(0, lote.jabas_restantes - tomarRedondeado).toFixed(4)),
+    });
+
+    pendiente = Number((pendiente - tomarRedondeado).toFixed(4));
+  }
+
+  return descontados;
 }

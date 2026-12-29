@@ -9,15 +9,18 @@ datasource db {
 }
 
 model Calidad {
-  id               Int       @id @default(autoincrement())
-  nombre           String    @unique
-  requiere_limpieza Boolean  @default(false)
-  precio_venta_jaba Decimal   @default(0) @db.Decimal(10, 2)
+  id                    Int       @id @default(autoincrement())
+  nombre                String    @unique
+  requiere_limpieza     Boolean   @default(false)
+  precio_venta_jaba     Decimal   @default(0) @db.Decimal(10, 2)
   dias_conservacion_min Int?
   dias_conservacion_max Int?
-  compras          Compra[]
-  ventas           Venta[]
-  detalles_pedido  DetallePedido[]
+  descuento_activo_pct  Decimal   @default(0) @db.Decimal(5, 2)
+  motivo_promocion      String?
+  promo_expira_en       DateTime?
+  compras               Compra[]
+  ventas                Venta[]
+  detalles_pedido       DetallePedido[]
 }
 
 model Usuario {
@@ -27,7 +30,7 @@ model Usuario {
   telefono         String?
   direccion        String?
   password         String
-  rol              String    @default("cliente") // "admin" | "cliente"
+  rol              String    @default("cliente") // "ADMIN" | "OPERADOR" | "cliente"
   creado_en        DateTime  @default(now())
   pedidos          Pedido[]
 }
@@ -44,6 +47,7 @@ model Pedido {
   estado            String          @default("pendiente") // "pendiente", "confirmado", "en_camino", "entregado", "cancelado"
   total             Decimal         @db.Decimal(10, 2)
   items             DetallePedido[]
+  ventas            Venta[]
 }
 
 model DetallePedido {
@@ -60,49 +64,55 @@ model DetallePedido {
 }
 
 model Compra {
-  id              Int       @id @default(autoincrement())
-  fecha           DateTime  @default(now())
+  id              Int        @id @default(autoincrement())
+  fecha           DateTime   @default(now())
   fecha_postura   DateTime?
   calidad_id      Int
-  calidad         Calidad   @relation(fields: [calidad_id], references: [id])
+  calidad         Calidad    @relation(fields: [calidad_id], references: [id])
   cantidad_jabas  Int
-  peso_total_kg   Decimal   @db.Decimal(10, 2)
-  precio_por_kg   Decimal   @db.Decimal(10, 2)
-  costo_total     Decimal   @db.Decimal(10, 2)
-  flete_por_jaba  Decimal   @default(0) @db.Decimal(10, 2)
+  peso_total_kg   Decimal    @db.Decimal(10, 2)
+  precio_por_kg   Decimal    @db.Decimal(10, 2)
+  costo_total     Decimal    @db.Decimal(10, 2)
+  flete_por_jaba  Decimal    @default(0) @db.Decimal(10, 2)
   notas           String?
+  codigo_barras   String?    @unique
+  origen_galpon   String?
   limpiezas       Limpieza[]
   ventas          Venta[]
 }
 
 model Limpieza {
-  id                  Int      @id @default(autoincrement())
-  compra_id           Int
-  compra              Compra   @relation(fields: [compra_id], references: [id], onDelete: Cascade)
-  fecha               DateTime @default(now())
-  huevos_rotos        Int
-  jabas_rotas_equivalente Decimal @db.Decimal(10, 4)
-  observaciones       String?
+  id                      Int      @id @default(autoincrement())
+  compra_id               Int
+  compra                  Compra   @relation(fields: [compra_id], references: [id], onDelete: Cascade)
+  fecha                   DateTime @default(now())
+  tipo                    String   @default("merma") // "merma" | "reclasificacion"
+  compra_destino_id       Int?
+  huevos_rotos            Int
+  jabas_rotas_equivalente Decimal  @db.Decimal(10, 4)
+  observaciones           String?
 }
 
 model Venta {
-  id              Int       @id @default(autoincrement())
-  fecha           DateTime  @default(now())
-  calidad_id      Int
-  calidad         Calidad   @relation(fields: [calidad_id], references: [id])
-  unidad_medida   String    @default("jabas") // jabas, paquetes, celdas, unidades
-  cantidad_unidades Decimal @default(1) @db.Decimal(10, 2)
-  cantidad_jabas  Decimal   @db.Decimal(10, 4)
-  precio_por_jaba Decimal   @db.Decimal(10, 2)
-  total           Decimal   @db.Decimal(10, 2)
-  notas           String?
-  cliente         String?
-  tipo_pago       String    @default("contado")
-  estado_pago     String    @default("pagado")
-  saldo_pendiente Decimal   @default(0) @db.Decimal(10, 2)
-  compra_id       Int?
-  compra          Compra?   @relation(fields: [compra_id], references: [id])
-  pagos           Pago[]
+  id                Int       @id @default(autoincrement())
+  fecha             DateTime  @default(now())
+  calidad_id        Int
+  calidad           Calidad   @relation(fields: [calidad_id], references: [id])
+  unidad_medida     String    @default("jabas") // jabas, paquetes, celdas, unidades
+  cantidad_unidades Decimal   @default(1) @db.Decimal(10, 2)
+  cantidad_jabas    Decimal   @db.Decimal(10, 4)
+  precio_por_jaba   Decimal   @db.Decimal(10, 2)
+  total             Decimal   @db.Decimal(10, 2)
+  notas             String?
+  cliente           String?
+  tipo_pago         String    @default("contado")
+  estado_pago       String    @default("pagado")
+  saldo_pendiente   Decimal   @default(0) @db.Decimal(10, 2)
+  compra_id         Int?
+  compra            Compra?   @relation(fields: [compra_id], references: [id])
+  pedido_id         Int?
+  pedido            Pedido?   @relation(fields: [pedido_id], references: [id])
+  pagos             Pago[]
 }
 
 model Pago {
@@ -115,6 +125,30 @@ model Pago {
 }
 
 model Configuracion {
-  id             Int   @id @default(autoincrement())
-  huevos_por_jaba Int  @default(30)
+  id              Int   @id @default(autoincrement())
+  huevos_por_jaba Int   @default(360)
+}
+
+model AccionPrescriptiva {
+  id                          Int      @id @default(autoincrement())
+  fecha                       DateTime @default(now())
+  compra_id                   Int?
+  calidad_id                  Int
+  tipo_accion                 String   // "OFERTA_FLASH" | "RECLASIFICACION_PREVENTIVA" | "ALERTA_TELEGRAM"
+  jabas_en_riesgo             Decimal  @db.Decimal(10, 4)
+  capital_en_riesgo           Decimal  @db.Decimal(10, 2)
+  capital_recuperado_estimado Decimal  @db.Decimal(10, 2)
+  descuento_sugerido_pct      Decimal  @default(0) @db.Decimal(5, 2)
+  detalle                     String?
+}
+
+model EventoEscaneo {
+  id                  Int      @id @default(autoincrement())
+  fecha               DateTime @default(now())
+  codigo_barras       String
+  compra_id           Int?
+  operacion           String   // "RECEPCION" | "VENTA" | "DESPACHO_PEDIDO" | "LIMPIEZA" | "CONSULTA"
+  resultado           String   // "OPTIMO_FEFO" | "ALERTA_VIOLACION_FEFO" | "BLOQUEADO_VENCIDO" | "SIN_STOCK" | "NO_ENCONTRADO"
+  lote_prioritario_id Int?
+  detalle             String?
 }

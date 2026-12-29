@@ -1,12 +1,23 @@
 import { Router, Response } from 'express';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, requireAdmin } from '../middleware/auth';
 import prisma from '../prisma';
+import { buildBarcodeForCompra, ensureCodigosBarras } from '../services/codigos';
 
 export const comprasRouter = Router();
 
 comprasRouter.post('/', async (req: AuthRequest, res: Response) => {
   try {
-    const { fecha, fecha_postura, calidad_id, cantidad_jabas, peso_total_kg, precio_por_kg, flete_por_jaba, notas } = req.body;
+    const {
+      fecha,
+      fecha_postura,
+      calidad_id,
+      cantidad_jabas,
+      peso_total_kg,
+      precio_por_kg,
+      flete_por_jaba,
+      notas,
+      origen_galpon,
+    } = req.body;
 
     if (!calidad_id || !cantidad_jabas || !peso_total_kg || !precio_por_kg) {
       return res.status(400).json({ error: 'Faltan campos requeridos' });
@@ -16,19 +27,34 @@ comprasRouter.post('/', async (req: AuthRequest, res: Response) => {
     const fechaCompra = fecha ? new Date(fecha) : new Date();
     const fechaPosturaFinal = fecha_postura ? new Date(fecha_postura) : fechaCompra;
 
-    const compra = await prisma.compra.create({
-      data: {
-        fecha: fechaCompra,
-        fecha_postura: fechaPosturaFinal,
-        calidad_id: parseInt(calidad_id),
-        cantidad_jabas: parseInt(cantidad_jabas),
-        peso_total_kg,
-        precio_por_kg,
-        costo_total,
-        flete_por_jaba: flete_por_jaba || 0,
-        notas,
-      },
-      include: { calidad: true },
+    const compra = await prisma.$transaction(async (tx) => {
+      const creada = await tx.compra.create({
+        data: {
+          fecha: fechaCompra,
+          fecha_postura: fechaPosturaFinal,
+          calidad_id: parseInt(calidad_id),
+          cantidad_jabas: parseInt(cantidad_jabas),
+          peso_total_kg,
+          precio_por_kg,
+          costo_total,
+          flete_por_jaba: flete_por_jaba || 0,
+          notas,
+          origen_galpon: origen_galpon ? String(origen_galpon).trim() : null,
+        },
+        include: { calidad: true },
+      });
+
+      const codigoBarras = buildBarcodeForCompra({
+        id: creada.id,
+        calidadNombre: creada.calidad.nombre,
+        fechaPostura: fechaPosturaFinal,
+      });
+
+      return tx.compra.update({
+        where: { id: creada.id },
+        data: { codigo_barras: codigoBarras },
+        include: { calidad: true },
+      });
     });
 
     res.status(201).json(compra);
@@ -40,6 +66,7 @@ comprasRouter.post('/', async (req: AuthRequest, res: Response) => {
 
 comprasRouter.get('/', async (req: AuthRequest, res: Response) => {
   try {
+    await ensureCodigosBarras();
     const { desde, hasta, calidad_id } = req.query;
 
     const where: any = {};
@@ -63,7 +90,7 @@ comprasRouter.get('/', async (req: AuthRequest, res: Response) => {
   }
 });
 
-comprasRouter.delete('/:id', async (req: AuthRequest, res: Response) => {
+comprasRouter.delete('/:id', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const id = parseInt(req.params.id);
 

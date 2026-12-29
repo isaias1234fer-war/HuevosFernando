@@ -13,6 +13,8 @@ import { Badge } from "@/components/ui/badge";
 import { DialogModal } from "@/components/ui/dialog-modal";
 import { useToast } from "@/components/ui/toast-notification";
 import AppLayout from "@/app/layout-wrapper";
+import Link from "next/link";
+import { BarcodeScannerBar } from "@/components/barcode-scanner-bar";
 import {
   Pencil,
   Trash2,
@@ -68,6 +70,7 @@ export default function VentasPage() {
 
   // ---- Modal state ----
   const [modalVentaOpen, setModalVentaOpen] = useState(false);
+  const [scanFeedback, setScanFeedback] = useState<any | null>(null);
 
   // ---- Cart (multi-producto) ----
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -166,7 +169,9 @@ export default function VentasPage() {
     );
     lotesCalidad.sort(
       (a: any, b: any) =>
-        new Date(a.fecha_compra).getTime() - new Date(b.fecha_compra).getTime()
+        (a.dias_restantes_min ?? 999) - (b.dias_restantes_min ?? 999) ||
+        new Date(a.fecha_postura || a.fecha_compra).getTime() -
+          new Date(b.fecha_postura || b.fecha_compra).getTime()
     );
     setItemLotes(lotesCalidad);
     setItemCompraId(lotesCalidad.length > 0 ? String(lotesCalidad[0].compra_id) : "");
@@ -251,7 +256,7 @@ export default function VentasPage() {
       return;
     }
     try {
-      await api.createVentaLote({
+      const res = await api.createVentaLote({
         fecha: fechaVenta || undefined,
         cliente: cliente || undefined,
         tipo_pago: tipoPago,
@@ -264,9 +269,15 @@ export default function VentasPage() {
           compra_id: item.compra_id ? parseInt(item.compra_id) : undefined,
         })),
       });
+      const lotesMsg =
+        Array.isArray(res?.lotes_descontados) && res.lotes_descontados.length > 0
+          ? ` | FEFO: ${res.lotes_descontados
+              .map((l: any) => `Lote #${l.compra_id} (-${Number(l.jabas_descontadas).toFixed(2)}j)`)
+              .join(", ")}`
+          : "";
       resetModal();
       setModalVentaOpen(false);
-      success(`¡Venta registrada! ${cart.length} producto(s) — ${formatCurrency(cartTotals.subtotal)}`);
+      success(`¡Venta registrada! ${cart.length} producto(s) — ${formatCurrency(cartTotals.subtotal)}${lotesMsg}`);
       fetchVentas();
       fetchLotes();
     } catch (err: any) {
@@ -416,6 +427,88 @@ export default function VentasPage() {
             <ShoppingCart className="w-4 h-4" />
             <span>Nueva Venta</span>
           </Button>
+        </div>
+
+        {/* Escáner Poka-Yoke FEFO */}
+        <div className="space-y-2">
+          <BarcodeScannerBar
+            operacion="VENTA"
+            lotesPrueba={todosLotes.filter((l: any) => l.codigo_barras && l.jabas_restantes > 0)}
+            onScanError={(msg) => {
+              setScanFeedback({ resultado: "NO_ENCONTRADO", detalle: msg });
+              error(msg);
+            }}
+            onScanResult={(res) => {
+              setScanFeedback(res);
+              if (res?.resultado === "OPTIMO_FEFO") {
+                setItemCalidadId(String(res.lote.calidad_id));
+                setTimeout(() => setItemCompraId(String(res.lote.compra_id)), 80);
+                setModalVentaOpen(true);
+                success(`Verificación FEFO Correcta — Lote #${res.lote.compra_id} listo para vender`);
+              } else if (res?.resultado === "ALERTA_VIOLACION_FEFO") {
+                error("Alerta Poka-Yoke FEFO: existe un lote más próximo a vencer");
+              } else {
+                error(res?.detalle || "Lote bloqueado para venta");
+              }
+            }}
+          />
+
+          {scanFeedback && (
+            <div
+              className={`p-4 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                scanFeedback.resultado === "OPTIMO_FEFO"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                  : scanFeedback.resultado === "ALERTA_VIOLACION_FEFO"
+                  ? "bg-amber-50 border-amber-300 text-amber-950"
+                  : "bg-rose-50 border-rose-200 text-rose-900"
+              }`}
+            >
+              <div className="space-y-1">
+                <p className="font-extrabold">
+                  {scanFeedback.resultado === "OPTIMO_FEFO"
+                    ? `Verificación FEFO Correcta — Lote Prioritario #${scanFeedback.lote?.compra_id}`
+                    : scanFeedback.resultado === "ALERTA_VIOLACION_FEFO"
+                    ? "Alerta Poka-Yoke FEFO: Este lote NO es el prioritario"
+                    : "Lote Bloqueado para Venta"}
+                </p>
+                <p>{scanFeedback.detalle}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {scanFeedback.resultado === "ALERTA_VIOLACION_FEFO" &&
+                  scanFeedback.lote_prioritario_fefo && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setItemCalidadId(String(scanFeedback.lote.calidad_id));
+                        setTimeout(
+                          () => setItemCompraId(String(scanFeedback.lote_prioritario_fefo.compra_id)),
+                          80
+                        );
+                        setModalVentaOpen(true);
+                      }}
+                      className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                    >
+                      Usar Lote Prioritario FEFO (#{scanFeedback.lote_prioritario_fefo.compra_id})
+                    </Button>
+                  )}
+                {scanFeedback.resultado === "BLOQUEADO_VENCIDO" && (
+                  <Link
+                    href="/limpieza"
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700"
+                  >
+                    Dar de baja en Limpieza &amp; Merma
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setScanFeedback(null)}
+                  className="font-bold opacity-70 hover:opacity-100"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Calidades Precios & Margen Banner */}

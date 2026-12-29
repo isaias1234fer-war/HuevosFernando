@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, requireStaff } from '../middleware/auth';
 import prisma from '../prisma';
 
 export const calidadesRouter = Router();
@@ -9,7 +9,7 @@ calidadesRouter.get('/', async (_req: AuthRequest, res: Response) => {
   res.json(calidades);
 });
 
-calidadesRouter.patch('/:id', async (req: AuthRequest, res: Response) => {
+calidadesRouter.patch('/:id', requireStaff, async (req: AuthRequest, res: Response) => {
   const id = parseInt(req.params.id);
   const { nombre, requiere_limpieza, precio_venta_jaba, dias_conservacion_min, dias_conservacion_max } = req.body;
 

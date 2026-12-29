@@ -336,14 +336,20 @@ export default function DashboardPage() {
 
                 <Badge
                   className={`text-xs font-bold ${
-                    resumenPrimera?.estado_salud === "critico"
+                    (resumenPrimera?.jabas_restantes ?? 0) === 0 ||
+                    (resumenPrimera?.cantidad_lotes ?? 0) === 0
+                      ? "bg-slate-100 text-slate-600 border-slate-200"
+                      : resumenPrimera?.estado_salud === "critico"
                       ? "bg-rose-100 text-rose-800 border-rose-300"
                       : resumenPrimera?.estado_salud === "alerta"
                       ? "bg-amber-100 text-amber-800 border-amber-300"
                       : "bg-emerald-100 text-emerald-800 border-emerald-300"
                   }`}
                 >
-                  {resumenPrimera?.estado_salud === "critico"
+                  {(resumenPrimera?.jabas_restantes ?? 0) === 0 ||
+                  (resumenPrimera?.cantidad_lotes ?? 0) === 0
+                    ? "Sin Stock"
+                    : resumenPrimera?.estado_salud === "critico"
                     ? "Crítico"
                     : resumenPrimera?.estado_salud === "alerta"
                     ? "Por Vencer"
@@ -449,14 +455,20 @@ export default function DashboardPage() {
 
                 <Badge
                   className={`text-xs font-bold ${
-                    resumenCuarta?.estado_salud === "critico"
+                    (resumenCuarta?.jabas_restantes ?? 0) === 0 ||
+                    (resumenCuarta?.cantidad_lotes ?? 0) === 0
+                      ? "bg-slate-100 text-slate-600 border-slate-200"
+                      : resumenCuarta?.estado_salud === "critico"
                       ? "bg-rose-100 text-rose-800 border-rose-300"
                       : resumenCuarta?.estado_salud === "alerta"
                       ? "bg-amber-100 text-amber-800 border-amber-300"
                       : "bg-amber-100 text-amber-900 border-amber-300"
                   }`}
                 >
-                  {resumenCuarta?.estado_salud === "critico"
+                  {(resumenCuarta?.jabas_restantes ?? 0) === 0 ||
+                  (resumenCuarta?.cantidad_lotes ?? 0) === 0
+                    ? "Sin Stock"
+                    : resumenCuarta?.estado_salud === "critico"
                     ? "Crítico"
                     : resumenCuarta?.estado_salud === "alerta"
                     ? "Rotar Urgente"

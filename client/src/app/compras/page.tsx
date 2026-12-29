@@ -12,6 +12,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { DialogModal } from "@/components/ui/dialog-modal";
 import { useToast } from "@/components/ui/toast-notification";
 import AppLayout from "@/app/layout-wrapper";
+import { BarcodeStickerModal, StickerLoteData } from "@/components/barcode-sticker-modal";
 import {
   ShoppingCart,
   Plus,
@@ -26,6 +27,7 @@ import {
   Clock,
   Sparkles,
   AlertCircle,
+  QrCode,
 } from "lucide-react";
 
 export default function ComprasPage() {
@@ -43,8 +45,10 @@ export default function ComprasPage() {
   const [fletePorJaba, setFletePorJaba] = useState("");
   const [fechaCompra, setFechaCompra] = useState(new Date().toISOString().split("T")[0]);
   const [fechaPostura, setFechaPostura] = useState(new Date().toISOString().split("T")[0]);
+  const [origenGalpon, setOrigenGalpon] = useState("");
   const [notas, setNotas] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [stickerLote, setStickerLote] = useState<StickerLoteData | null>(null);
 
   // Filters
   const [desde, setDesde] = useState("");
@@ -102,7 +106,7 @@ export default function ComprasPage() {
   const handleCreateCompra = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.createCompra({
+      const creada = await api.createCompra({
         fecha: fechaCompra ? new Date(fechaCompra).toISOString() : new Date().toISOString(),
         fecha_postura: fechaPostura ? new Date(fechaPostura).toISOString() : undefined,
         calidad_id: parseInt(calidadId),
@@ -110,6 +114,7 @@ export default function ComprasPage() {
         peso_total_kg: pesoTotal,
         precio_por_kg: precioKg,
         flete_por_jaba: fletePorJaba,
+        origen_galpon: origenGalpon || undefined,
         notas,
       });
       setModalCompraOpen(false);
@@ -118,11 +123,22 @@ export default function ComprasPage() {
       setPesoTotal("");
       setPrecioKg("");
       setFletePorJaba("");
+      setOrigenGalpon("");
       setNotas("");
       setFechaCompra(new Date().toISOString().split("T")[0]);
       setFechaPostura(new Date().toISOString().split("T")[0]);
-      success("¡Compra registrada! Los datos de vencimiento ya están en el Dashboard.");
+      success("¡Compra registrada! Sticker Code-128 generado automáticamente.");
       fetchCompras();
+      if (creada?.codigo_barras) {
+        setStickerLote({
+          compra_id: creada.id,
+          codigo_barras: creada.codigo_barras,
+          calidad_nombre: creada.calidad?.nombre || "Huevos",
+          origen_galpon: creada.origen_galpon,
+          fecha_postura: creada.fecha_postura || creada.fecha,
+          jabas_compradas: creada.cantidad_jabas,
+        });
+      }
     } catch (err: any) {
       error(err.message || "Error al registrar la compra");
     }
@@ -250,6 +266,7 @@ export default function ComprasPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Lote #</TableHead>
+                  <TableHead>Código Barras</TableHead>
                   <TableHead>F. Compra</TableHead>
                   <TableHead>F. Postura</TableHead>
                   <TableHead>Calidad</TableHead>
@@ -292,6 +309,15 @@ export default function ComprasPage() {
                       <TableRow key={c.id}>
                         <TableCell className="font-mono text-xs font-bold text-slate-500">
                           #{c.id}
+                        </TableCell>
+                        <TableCell>
+                          {c.codigo_barras ? (
+                            <span className="font-mono text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md whitespace-nowrap">
+                              {c.codigo_barras}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">-</span>
+                          )}
                         </TableCell>
                         <TableCell className="text-xs text-slate-600 whitespace-nowrap">
                           {formatDate(c.fecha)}
@@ -342,14 +368,37 @@ export default function ComprasPage() {
                           {c.notas || "-"}
                         </TableCell>
                         <TableCell className="text-right pr-4">
-                          <button
-                            onClick={() => handleDelete(c.id)}
-                            disabled={deletingId === c.id}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            title="Eliminar compra"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            {c.codigo_barras && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setStickerLote({
+                                    compra_id: c.id,
+                                    codigo_barras: c.codigo_barras,
+                                    calidad_nombre: c.calidad?.nombre || "Huevos",
+                                    origen_galpon: c.origen_galpon,
+                                    fecha_postura: c.fecha_postura || c.fecha,
+                                    fecha_vencimiento: fechaVenMax.toISOString(),
+                                    jabas_compradas: c.cantidad_jabas,
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 inline-flex items-center gap-1"
+                                title="Ver / Imprimir Sticker Code-128"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                Sticker
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleDelete(c.id)}
+                              disabled={deletingId === c.id}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="Eliminar compra"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -541,16 +590,29 @@ export default function ComprasPage() {
               </div>
             )}
 
-            {/* Notas */}
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold uppercase text-slate-600">
-                Observaciones / Proveedor
-              </Label>
-              <Input
-                value={notas}
-                onChange={(e) => setNotas(e.target.value)}
-                placeholder="Nombre del productor avícola, lote del camión o notas..."
-              />
+            {/* Origen / Galpón y Notas */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold uppercase text-slate-600">
+                  Origen / Galpón de Recolección
+                </Label>
+                <Input
+                  value={origenGalpon}
+                  onChange={(e) => setOrigenGalpon(e.target.value)}
+                  placeholder="Ej. Galpón 1, Recolección Mañana..."
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold uppercase text-slate-600">
+                  Observaciones / Proveedor
+                </Label>
+                <Input
+                  value={notas}
+                  onChange={(e) => setNotas(e.target.value)}
+                  placeholder="Nombre del productor avícola, notas..."
+                />
+              </div>
             </div>
 
             {/* Live Calculation Box */}
@@ -580,6 +642,12 @@ export default function ComprasPage() {
 
           </div>
         </DialogModal>
+
+        <BarcodeStickerModal
+          isOpen={Boolean(stickerLote)}
+          onClose={() => setStickerLote(null)}
+          lote={stickerLote}
+        />
       </div>
     </AppLayout>
   );

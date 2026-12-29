@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import AppLayout from "../layout-wrapper";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { BarcodeScannerBar } from "@/components/barcode-scanner-bar";
 import {
   ShoppingBag,
   Clock,
@@ -24,6 +25,8 @@ export default function AdminPedidosPage() {
   const [loading, setLoading] = useState(true);
   const [filtroEstado, setFiltroEstado] = useState<string>("todos");
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+  const [ultimoDespacho, setUltimoDespacho] = useState<{ pedidoId: number; lotes: any[] } | null>(null);
+  const [verificacionScan, setVerificacionScan] = useState<any | null>(null);
 
   const loadPedidos = async () => {
     setLoading(true);
@@ -44,7 +47,10 @@ export default function AdminPedidosPage() {
   const handleUpdateEstado = async (id: number, nuevoEstado: string) => {
     setUpdatingId(id);
     try {
-      await api.updatePedidoEstado(id, nuevoEstado);
+      const res = await api.updatePedidoEstado(id, nuevoEstado);
+      if (Array.isArray(res?.lotes_descontados) && res.lotes_descontados.length > 0) {
+        setUltimoDespacho({ pedidoId: id, lotes: res.lotes_descontados });
+      }
       await loadPedidos();
     } catch (err: any) {
       alert(err.message || "Error al actualizar estado");
@@ -129,6 +135,69 @@ export default function AdminPedidosPage() {
               <span>Actualizar</span>
             </Button>
           </div>
+        </div>
+
+        {/* FEFO Despacho Feedback Banner */}
+        {ultimoDespacho && (
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-start justify-between gap-3">
+            <div className="text-xs text-emerald-900 space-y-1">
+              <p className="font-bold">
+                Pedido #{ultimoDespacho.pedidoId} confirmado — Descuento automático FEFO aplicado:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {ultimoDespacho.lotes.map((l: any, idx: number) => (
+                  <span
+                    key={idx}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 font-semibold"
+                  >
+                    Lote #{l.compra_id} ({l.calidad_nombre}): -{Number(l.jabas_descontadas).toFixed(2)} jabas (quedan {Number(l.jabas_restantes_lote).toFixed(2)}j)
+                  </span>
+                ))}
+              </div>
+            </div>
+            <button
+              onClick={() => setUltimoDespacho(null)}
+              className="text-xs font-bold text-emerald-700 hover:text-emerald-900"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
+        {/* Verificador Poka-Yoke FEFO para Despacho de Pedidos */}
+        <div className="space-y-2">
+          <BarcodeScannerBar
+            operacion="DESPACHO_PEDIDO"
+            placeholder="Verificador Poka-Yoke: escanea la ruma física antes de confirmar despacho..."
+            onScanError={(msg) => setVerificacionScan({ resultado: "NO_ENCONTRADO", detalle: msg })}
+            onScanResult={(res) => setVerificacionScan(res)}
+          />
+          {verificacionScan && (
+            <div
+              className={`p-3 rounded-2xl border text-xs flex items-center justify-between ${
+                verificacionScan.resultado === "OPTIMO_FEFO"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                  : verificacionScan.resultado === "ALERTA_VIOLACION_FEFO"
+                  ? "bg-amber-50 border-amber-300 text-amber-950"
+                  : "bg-rose-50 border-rose-200 text-rose-900"
+              }`}
+            >
+              <span>
+                <strong>
+                  {verificacionScan.resultado === "OPTIMO_FEFO"
+                    ? `Ruma correcta (Lote #${verificacionScan.lote?.compra_id}): `
+                    : "Atención Poka-Yoke FEFO: "}
+                </strong>
+                {verificacionScan.detalle}
+              </span>
+              <button
+                onClick={() => setVerificacionScan(null)}
+                className="font-bold ml-3 opacity-70 hover:opacity-100"
+              >
+                Cerrar
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Filter Bar */}

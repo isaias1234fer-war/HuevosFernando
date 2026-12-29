@@ -18,6 +18,8 @@ import {
   Egg,
   ShieldCheck,
   ShoppingBag,
+  BrainCircuit,
+  ScanBarcode,
 } from "lucide-react";
 
 interface NavGroup {
@@ -57,6 +59,8 @@ const navGroups: NavGroup[] = [
     label: "Almacén",
     items: [
       { href: "/inventario", label: "Inventario & Lotes", icon: Package },
+      { href: "/trazabilidad", label: "Trazabilidad & Stickers", icon: ScanBarcode },
+      { href: "/inteligencia", label: "IA & Tesis Anti-Merma", icon: BrainCircuit, badge: "IA" },
     ],
   },
 ];

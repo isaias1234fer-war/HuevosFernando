@@ -19,3 +19,11 @@ services:
         sync: false
       - key: OWNER_PASSWORD
         sync: false
+      # Langflow / Telegram Notification
+      # IMPORTANTE: Render no puede acceder a localhost. Configura una URL pública HTTPS.
+      # Opciones: desplegar Langflow en Render/Railway o usar un túnel HTTPS (ngrok, cloudflared)
+      - key: LANGFLOW_WEBHOOK_URL
+        sync: false
+      # ID del flujo en Langflow (obtenido desde la URL del flujo en la interfaz)
+      - key: LANGFLOW_FLOW_ID
+        sync: false
