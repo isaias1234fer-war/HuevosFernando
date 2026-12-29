@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +32,12 @@ export function DialogModal({
   footerClassName,
   onSubmit,
 }: ModalProps) {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isOpen) {
@@ -51,7 +58,7 @@ export function DialogModal({
     }
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !mounted) return null;
 
   const maxWidthClass = {
     sm: "sm:max-w-sm",
@@ -63,9 +70,42 @@ export function DialogModal({
     "4xl": "sm:max-w-4xl",
   }[maxWidth];
 
-  const content = (
+  const cardClassName = cn(
+    "relative w-full bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 overflow-hidden z-10 flex flex-col mx-auto my-auto",
+    "w-[calc(100%-0.75rem)] sm:w-full",
+    maxWidthClass,
+    className
+  );
+
+  const cardStyle: React.CSSProperties = {
+    maxHeight: "min(calc(100vh - 1.5rem), calc(100dvh - 1.5rem))",
+  };
+
+  const innerSections = (
     <>
-      {/* Zona 2: Body (formulario) - Único elemento con scroll interno */}
+      {/* Zona 1: Header - Fijo arriba */}
+      <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-white sm:bg-slate-50/60 shrink-0">
+        <div className="flex-1 min-w-0 pr-2">
+          <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+            {title}
+          </h3>
+          {description && (
+            <p className="text-xs text-slate-500 mt-0.5 truncate sm:whitespace-normal">
+              {description}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center"
+          aria-label="Cerrar modal"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Zona 2: Body (formulario) - Hijo flex directo con scroll interno garantizado */}
       <div
         className={cn(
           "overflow-y-auto flex-1 min-h-0 p-4 sm:p-6 overscroll-contain",
@@ -75,15 +115,15 @@ export function DialogModal({
         {children}
       </div>
 
-      {/* Zona 3: Footer - Siempre visible, fijo abajo, fondo sólido y borde superior */}
+      {/* Zona 3: Footer - Siempre visible, fijo abajo */}
       {footer && (
         <div
           className={cn(
-            "flex-shrink-0 bg-white border-t border-slate-100 px-4 sm:px-6 py-3 sm:py-4 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5",
+            "shrink-0 bg-white border-t border-slate-100 px-4 sm:px-6 py-3 sm:py-4 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5",
             footerClassName
           )}
           style={{
-            paddingBottom: "max(0.875rem, env(safe-area-inset-bottom, 0.875rem))",
+            paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0.75rem))",
           }}
         >
           {footer}
@@ -92,64 +132,29 @@ export function DialogModal({
     </>
   );
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-hidden">
-      {/* Backdrop con desenfoque suave y scroll bloqueado en body */}
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+      {/* Backdrop con desenfoque suave */}
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity animate-fade-in"
+        className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Contenedor del Modal: Estructura flex en columna, max-height calc(100dvh - 2rem) */}
-      <div
-        className={cn(
-          "relative w-full bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 overflow-hidden transform transition-all animate-fade-in z-10 flex flex-col mx-auto",
-          "max-h-[calc(100vh-2rem)] max-h-[calc(100dvh-2rem)]",
-          "w-[calc(100%-0.75rem)] sm:w-full",
-          maxWidthClass,
-          className
-        )}
-        style={{
-          maxHeight: "calc(100dvh - 2rem)",
-        }}
-      >
-        {/* Zona 1: Header - Fijo arriba */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-5 border-b border-slate-100 bg-white sm:bg-slate-50/60 flex-shrink-0">
-          <div className="flex-1 min-w-0 pr-2">
-            <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-              {title}
-            </h3>
-            {description && (
-              <p className="text-xs text-slate-500 mt-0.5 truncate sm:whitespace-normal">
-                {description}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center"
-            aria-label="Cerrar modal"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      {onSubmit ? (
+        <form
+          onSubmit={onSubmit}
+          className={cardClassName}
+          style={cardStyle}
+        >
+          {innerSections}
+        </form>
+      ) : (
+        <div className={cardClassName} style={cardStyle}>
+          {innerSections}
         </div>
-
-        {/* Zona 2 & 3: Formulario o contenedor flex según corresponda */}
-        {onSubmit ? (
-          <form
-            onSubmit={onSubmit}
-            className="flex flex-col flex-1 min-h-0 overflow-hidden"
-          >
-            {content}
-          </form>
-        ) : (
-          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
-            {content}
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </div>,
+    document.body
   );
 }

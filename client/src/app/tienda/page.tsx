@@ -860,12 +860,13 @@ export default function TiendaPage() {
             onClick={() => !submittingOrder && setIsCheckoutOpen(false)}
           />
 
-          <div 
-            className="relative w-full max-w-xl bg-slate-900 border border-slate-800 rounded-2xl sm:rounded-3xl shadow-2xl z-10 flex flex-col overflow-hidden animate-scale-in max-h-[calc(100vh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100%-0.75rem)] sm:w-full"
-            style={{ maxHeight: "calc(100dvh - 2rem)" }}
+          <form
+            onSubmit={handleConfirmOrder}
+            className="relative w-full max-w-xl bg-slate-900 border border-slate-800 rounded-2xl sm:rounded-3xl shadow-2xl z-10 flex flex-col overflow-hidden animate-scale-in w-[calc(100%-0.75rem)] sm:w-full"
+            style={{ maxHeight: "min(calc(100vh - 1.5rem), calc(100dvh - 1.5rem))" }}
           >
             {/* Header - Fijo arriba */}
-            <div className="flex items-center justify-between border-b border-slate-800 p-4 sm:p-5 flex-shrink-0 bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-800 p-4 sm:p-5 shrink-0 bg-slate-900">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
                   <Clock className="w-5 h-5" />
@@ -884,7 +885,6 @@ export default function TiendaPage() {
               </button>
             </div>
 
-            <form onSubmit={handleConfirmOrder} className="flex flex-col flex-1 min-h-0 overflow-hidden">
               {/* Body - Único elemento con scroll interno */}
               <div className="overflow-y-auto flex-1 min-h-0 p-4 sm:p-6 space-y-5 overscroll-contain">
                 {checkoutError && (
@@ -1028,8 +1028,7 @@ export default function TiendaPage() {
                   )}
                 </Button>
               </div>
-            </form>
-          </div>
+          </form>
         </div>
       )}
 
